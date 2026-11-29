@@ -8,7 +8,9 @@ start of the day, after the recorder started, or after a gap). Since
 the next seed the file holds no depth updates and the book is unknown. Files up
 to 25 November 2026 have only `legacy_seed` lines (one per recorder start) and,
 for node venues, `incident`/`gap`/`no_loss`/`resume_complete` lines.
-Without FILE it uses the sidecar of the free sample of Hyperliquid BTC.
+For each gap it gives how long the book was unknown (to the seed that ends
+it). Without FILE it uses the continuity file of the free sample of
+Hyperliquid BTC for 27 November 2026.
 """
 
 import argparse
@@ -48,6 +50,17 @@ def main() -> None:
         at = entry.get("received_at_ms") or entry.get("detected_at_ms") or entry.get("recovery_at_ms")
         ordinal = entry.get("ordinal", entry.get("clear_ordinal", "?"))
         print(f"  {ordinal!s:>6}  {kind:<15} {entry.get('reason', ''):<16} received {when(at)} UTC  {notes.get(kind, '')}")
+    # How long each gap lasted: to the next seed, by received_at_ms.
+    for i, entry in enumerate(lines):
+        if entry.get("kind") != "gap" or entry.get("received_at_ms") is None:
+            continue
+        end = next((e for e in lines[i + 1:] if e.get("kind") == "seed" and e.get("received_at_ms")), None)
+        start = entry["received_at_ms"]
+        if end is None:
+            print(f"  gap at {when(start)} UTC ({entry.get('reason', '?')}): no seed after it in this file")
+        else:
+            print(f"  gap at {when(start)} UTC ({entry.get('reason', '?')}): the book was unknown for "
+                  f"{(end['received_at_ms'] - start) / 1000:,.3f} s, until the {end.get('reason', '')} seed")
     gaps = sum(e.get("kind") == "gap" for e in lines)
     later_seeds = max(0, sum(e.get("kind") == "seed" for e in lines) - 1)
     if not gaps and not later_seeds:

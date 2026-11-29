@@ -4,7 +4,9 @@
 
 The file must hold both books of an outcome market (META flag 1). Prices are
 the first side's, as shares of 1, so the mid is the market's probability of it.
-Without FILE it uses the free sample of the Fed's October 2026 rate decision.
+Without FILE it uses the free sample of the "2026/2027 UEFA Champions League
+winner - Arsenal" market, both books, 24 November 2026 (1 MB).
+orderlog/hip4_book.py shows the books, queues and trades of such a market.
 """
 
 import argparse
@@ -47,14 +49,16 @@ def main() -> None:
     print(f"sides: {yes} / {no}; the mid is the market's probability of {yes}")
     if info.settled is not None:
         print(f"settled: {yes} paid {info.settled}")
-    print(f"\n{'hour':>5} {'mid':>8} {'trades':>7} {'mints':>6} {'merges':>7} {'one book':>9} {'size':>12}")
+    print(f"\n{'hour':>5} {'mid':>8} {'trades':>7} {'mints':>6} {'merges':>7} {'one book':>9} {'system':>7} {'size':>12}")
     for hour in sorted(kinds):
         row = kinds[hour]
         one_book = row["first_book"] + row["second_book"]
-        trades = one_book + row["mint"] + row["merge"] + row["unknown"]
+        trades = one_book + row["mint"] + row["merge"] + row["unknown"] + row["system"]
         mid = f"{mids[hour]:.4f}" if hour in mids else "-"
-        print(f"{hour:>4}h {mid:>8} {trades:>7} {row['mint']:>6} {row['merge']:>7} {one_book:>9} {row['size'] / aq.SCALE:>12,.0f}")
+        print(f"{hour:>4}h {mid:>8} {trades:>7} {row['mint']:>6} {row['merge']:>7} {one_book:>9} {row['system']:>7} "
+              f"{row['size'] / aq.SCALE:>12,.0f}")
     print("\nA mint creates a pair of tokens (a buy on each book); a merge redeems one (a sell on each).")
+    print("System prints (settlements, outcome actions) are booked without a match in the book.")
 
 
 if __name__ == "__main__":

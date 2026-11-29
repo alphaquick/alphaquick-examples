@@ -2,7 +2,10 @@
 
     python l2/book_at.py [FILE] [--at 12:00] [--levels 10]
 
-Without FILE it uses the free sample of Hyperliquid BTC for 1 November 2026.
+It reads the continuity file next to the data file and says so when the
+moment is inside a gap in the feed (the book shown is then the last known,
+out of date). Without FILE it uses the free sample of Hyperliquid BTC for
+27 November 2026 (11 MB).
 """
 
 import argparse
@@ -11,6 +14,18 @@ from pathlib import Path
 
 import alphaquick as aq
 from alphaquick import l2, names, samples
+
+
+def feed_kind(path: Path) -> str:
+    """What the file's venue code says it holds."""
+    parsed = names.parse_l2_name(path)
+    if parsed is None:
+        return "an L2 file"
+    venue = parsed.venue
+    if "BBO" in venue.upper() or venue == "BINANCE_HFT":
+        # BINANCE_BBO_*, HYPERLIQUID_BBO, BINANCE_HFT (to 25 Nov 2026), the node's *_bbo
+        return f"{parsed.symbol} on {venue}: a best-bid-and-offer feed, one level per side and no trades"
+    return f"{parsed.symbol} on {venue}: depth and trades"
 
 
 def main() -> None:
@@ -34,8 +49,16 @@ def main() -> None:
     bids, asks = book.depth(args.levels)
     if not bids and not asks:
         raise SystemExit(f"the book is empty at {moment:%H:%M:%S} UTC: the file starts at {first.datetime:%H:%M:%S}")
+    print(feed_kind(path))
     print(f"{path.name}: book at {moment:%Y-%m-%d %H:%M:%S} UTC"
           + ("" if book.consistent else " (in the middle of a batch of updates)"))
+    if not book.known:
+        gap = book.gap
+        print(f"warning: {moment:%H:%M:%S} is inside a gap in the feed"
+              + (f" ({gap.reason}, since {gap.datetime:%H:%M:%S.%f} UTC)" if gap else "")
+              + ": the levels below are the last ones before it, not the venue's book")
+    elif not Path(l2.continuity_path(path)).is_file():
+        print("(no continuity file next to it: whether the moment is in a gap is not known)")
     print(f"{'cum. size':>14} {'size':>12} {'bid':>12} | {'ask':<12} {'size':<12} {'cum. size':<14}")
     cum_bid = cum_ask = 0
     for i in range(max(len(bids), len(asks))):

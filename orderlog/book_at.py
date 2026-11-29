@@ -1,9 +1,11 @@
 """The order-level book at a moment: levels with their order counts, and who is at the front of each queue.
 
-    python orderlog/book_at.py [FILE] [--at 00:15] [--levels 10] [--queue 5]
+    python orderlog/book_at.py [FILE] [--at 12:00] [--levels 10] [--queue 5]
 
-Without FILE it uses Order-Log Replay's sample: the first 30 minutes of ZEC on
-14 October 2026 (5 MB, downloaded once).
+For a HIP-4 outcome market it names the market by its title and lists the
+queue of each of its two books at the best prices, as the orders were placed
+(see orderlog/hip4_book.py for more). Without FILE it uses the free sample of
+PURR/USDC (spot), 24 November 2026 (15 MB, downloaded once).
 """
 
 import argparse
@@ -22,11 +24,11 @@ def px(value: int) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="The order-level book at a moment.")
     parser.add_argument("file", nargs="?", help="an order-log .bin.lz4 file (default: a free sample)")
-    parser.add_argument("--at", default="00:15", help="a UTC time of day, HH:MM or HH:MM:SS (default 00:15)")
+    parser.add_argument("--at", default="12:00", help="a UTC time of day, HH:MM or HH:MM:SS (default 12:00)")
     parser.add_argument("--levels", type=int, default=10)
     parser.add_argument("--queue", type=int, default=5, help="orders to list at each best price")
     args = parser.parse_args()
-    path = Path(args.file) if args.file else samples.fetch("orderlog-zec-30min", quiet=False)
+    path = Path(args.file) if args.file else samples.fetch("orderlog-purr", quiet=False)
 
     replay = aq.Replay(path)
     replay.run(until=0)  # the file's first block: META and the book at 00:00 UTC
@@ -37,8 +39,13 @@ def main() -> None:
     replay.run(until=aq.datetime_to_ticks(moment))  # carries on to the moment
     book = replay.book
 
-    print(f"{replay.meta.coin} at {moment:%Y-%m-%d %H:%M:%S} UTC (block {replay.block.number:,}): "
+    # A HIP-4 file's META coin is HIP4:<id>; its OUTCOME record has the title.
+    name = f"{replay.outcome.title} ({replay.meta.coin})" if replay.outcome else replay.meta.coin
+    print(f"{name} at {moment:%Y-%m-%d %H:%M:%S} UTC (block {replay.block.number:,}): "
           f"{len(book):,} resting orders")
+    if book.outcome:
+        yes, no = replay.outcome.sides if replay.outcome else ("Yes", "No")
+        print(f"both books in {yes} prices: a level counts the orders of both")
     print(f"{'orders':>7} {'size':>14} {'bid':>10} | {'ask':<10} {'size':<14} {'orders':<7}")
     bids, asks = book.depth(ol.BID, args.levels), book.depth(ol.ASK, args.levels)
     for i in range(max(len(bids), len(asks))):
@@ -49,10 +56,19 @@ def main() -> None:
     for side, best in ((ol.BID, book.best_bid()), (ol.ASK, book.best_ask())):
         if best is None:
             continue
-        queue = book.queue(side, best)
-        print(f"\nqueue at the best {'bid' if side == ol.BID else 'ask'} {px(best)}: {len(queue)} orders, front first")
-        for place, order in enumerate(queue[: args.queue], 1):
-            print(f"  {place:>2}. {order.size / aq.SCALE:>12,.3f}  {replay.address(order.user_id)}  oid {order.oid}")
+        # In a HIP-4 file each book has its own queue at a price: an order of
+        # one book is never ahead of an order of the other.
+        for second in ((False, True) if book.outcome else (False,)):
+            queue = [o for o in book.queue(side, best, second_side=second) if o.size > 0]
+            label = f"the best {'bid' if side == ol.BID else 'ask'} {px(best)}"
+            if book.outcome:
+                if not queue:
+                    continue
+                _, placed, price = ol.as_placed(side, best, ol.ORDER_SECOND_SIDE if second else 0)
+                label = f"{label}, {'buy' if placed == ol.BID else 'sell'} {(no if second else yes)} at {px(price)}"
+            print(f"\nqueue at {label}: {len(queue)} orders, front first")
+            for place, order in enumerate(queue[: args.queue], 1):
+                print(f"  {place:>2}. {order.size / aq.SCALE:>12,.3f}  {replay.address(order.user_id)}  oid {order.oid}")
 
     busiest = Counter(order.user_id for order in book.orders.values()).most_common(3)
     print("\naccounts with the most resting orders:")

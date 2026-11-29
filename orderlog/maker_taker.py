@@ -2,7 +2,10 @@
 
     python orderlog/maker_taker.py [FILE] [--top 10]
 
-Without FILE it uses Order-Log Replay's ZEC sample (5 MB).
+Notional is price x size, each side at its own price: in a HIP-4 outcome file
+prices are written in the first side's terms, so an order of the second
+side's book traded at 1 - price, as it was placed. Without FILE it uses the
+free sample of PURR/USDC (spot), 24 November 2026 (15 MB).
 """
 
 import argparse
@@ -10,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from alphaquick import frames, samples
+from alphaquick import frames, orderlog as ol, samples
 
 
 def main() -> None:
@@ -18,7 +21,7 @@ def main() -> None:
     parser.add_argument("file", nargs="?", help="an order-log .bin.lz4 file (default: a free sample)")
     parser.add_argument("--top", type=int, default=10)
     args = parser.parse_args()
-    path = Path(args.file) if args.file else samples.fetch("orderlog-zec-30min", quiet=False)
+    path = Path(args.file) if args.file else samples.fetch("orderlog-purr", quiet=False)
 
     trades = frames.orderlog_trades(path)
     if trades.empty:
@@ -28,9 +31,20 @@ def main() -> None:
     if "system_print" in trades:
         trades = trades[~trades["system_print"]].copy()
     trades["notional"] = trades["price"] * trades["size"]
+    trades["maker_notional"] = trades["taker_notional"] = trades["notional"]
+    if "kind" in trades:
+        # HIP-4: the taker's book is the trade's TRADE_SECOND_SIDE flag; the maker's is the
+        # same for a trade on one book and the other one for a mint or a merge.
+        taker_second = (trades["flags"] & ol.TRADE_SECOND_SIDE) != 0
+        maker_second = taker_second ^ trades["kind"].isin(["mint", "merge"])
+        as_placed = (1 - trades["price"]) * trades["size"]  # the second book's own price
+        trades["taker_notional"] = trades["notional"].where(~taker_second, as_placed)
+        trades["maker_notional"] = trades["notional"].where(~maker_second, as_placed)
+        trades["notional"] = (trades["maker_notional"] + trades["taker_notional"]) / 2
+        print("HIP-4 outcome market: notional at each order's own price; a mint or merge of one pair is 1")
     table = pd.DataFrame({
-        "as_maker": trades.groupby("maker")["notional"].sum(),
-        "as_taker": trades.groupby("taker")["notional"].sum(),
+        "as_maker": trades.groupby("maker")["maker_notional"].sum(),
+        "as_taker": trades.groupby("taker")["taker_notional"].sum(),
         "fills": trades["maker"].value_counts().add(trades["taker"].value_counts(), fill_value=0),
     }).fillna(0)
     table["total"] = table["as_maker"] + table["as_taker"]

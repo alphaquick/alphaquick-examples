@@ -3,7 +3,7 @@
     python orderlog/order_lifetimes.py [FILE]
 
 Times come from the block clock (consensus time). Without FILE it uses
-Order-Log Replay's ZEC sample (5 MB).
+the free sample of PURR/USDC (spot), 24 November 2026 (15 MB).
 """
 
 import argparse
@@ -19,7 +19,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Order lifetimes: placed to canceled or filled.")
     parser.add_argument("file", nargs="?", help="an order-log .bin.lz4 file (default: a free sample)")
     args = parser.parse_args()
-    path = Path(args.file) if args.file else samples.fetch("orderlog-zec-30min", quiet=False)
+    path = Path(args.file) if args.file else samples.fetch("orderlog-purr", quiet=False)
 
     placed = {}  # oid -> block time (ns) it was placed
     ended = []   # (lifetime in ms, how it ended)

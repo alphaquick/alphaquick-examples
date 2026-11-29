@@ -2,8 +2,11 @@
 
     python l2/bars.py [FILE] [--every 1s] [-o bars.parquet]
 
-Without FILE it uses the free sample of Hyperliquid BTC for 1 November 2026
-(9.1 MB, downloaded once). The bars are printed and saved as Parquet.
+It works on a best-bid-and-offer file too (BINANCE_BBO_USDM, HYPERLIQUID_BBO,
+...), which has quotes and no trades. Quotes are left out inside the gaps the
+continuity file next to the data file lists (a bar there keeps no quote).
+Without FILE it uses the free sample of Hyperliquid BTC for 27 November 2026
+(11 MB, downloaded once). The bars are printed and saved as Parquet.
 """
 
 import argparse
@@ -11,7 +14,19 @@ from pathlib import Path
 
 import pandas as pd
 
-from alphaquick import frames, samples
+from alphaquick import frames, names, samples
+
+
+def feed_kind(path: Path) -> str:
+    """What the file's venue code says it holds."""
+    parsed = names.parse_l2_name(path)
+    if parsed is None:
+        return "an L2 file"
+    venue = parsed.venue
+    if "BBO" in venue.upper() or venue == "BINANCE_HFT":
+        # BINANCE_BBO_*, HYPERLIQUID_BBO, BINANCE_HFT (to 25 Nov 2026), the node's *_bbo
+        return f"{parsed.symbol} on {venue}: a best-bid-and-offer feed, one level per side and no trades"
+    return f"{parsed.symbol} on {venue}: depth and trades"
 
 
 def main() -> None:
@@ -22,11 +37,16 @@ def main() -> None:
     args = parser.parse_args()
     path = Path(args.file) if args.file else samples.fetch("l2-btc-hyperliquid", quiet=False)
 
-    # The best bid and ask whenever the book is consistent, and every trade.
+    print(feed_kind(path))
+    # The best bid and ask whenever the book is consistent and known (a gap in the
+    # feed is a row of missing values), and every trade.
     quotes = frames.l2_quotes(path).set_index("time")
     trades = frames.l2_trades(path).set_index("time")
     if quotes.empty:
         raise SystemExit(f"{path.name} has no complete quote (is it an L2 file?)")
+    gaps = int(quotes["bid"].isna().sum())
+    if trades.empty:  # a best-bid-and-offer file
+        trades = trades.set_axis(pd.DatetimeIndex([], tz="UTC", name="time"))
 
     bars = quotes[["bid", "ask"]].resample(args.every).last()
     buys = trades["volume"].where(trades["side"] == "buy", 0.0)
@@ -49,7 +69,7 @@ def main() -> None:
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", None)
     print(bars.dropna(subset=["bid", "ask"]).head(10).round(4))  # from the first full quote
-    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades, "
+    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades, {gaps:,} gaps in the feed, "
           f"from {bars.index[0]:%Y-%m-%d %H:%M:%S} to {bars.index[-1]:%H:%M:%S} UTC")
     print(f"median spread {bars['spread'].median():g}, total volume {bars['volume'].sum():,.4f}, "
           f"final CVD {bars['cvd'].iloc[-1]:+,.4f}")

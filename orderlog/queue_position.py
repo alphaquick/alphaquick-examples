@@ -1,9 +1,9 @@
 """Follow one resting order through its queue: how its place improves until it is filled or canceled.
 
-    python orderlog/queue_position.py [FILE] [--at 00:05] [--oid OID]
+    python orderlog/queue_position.py [FILE] [--at 12:00] [--oid OID]
 
 Without --oid it picks the order at the back of the best bid's queue at --at.
-Without FILE it uses Order-Log Replay's ZEC sample (5 MB).
+Without FILE it uses the free sample of PURR/USDC (spot), 24 November 2026 (15 MB).
 """
 
 import argparse
@@ -17,10 +17,10 @@ from alphaquick import orderlog as ol, samples
 def main() -> None:
     parser = argparse.ArgumentParser(description="Follow one order through its queue.")
     parser.add_argument("file", nargs="?", help="an order-log .bin.lz4 file (default: a free sample)")
-    parser.add_argument("--at", default="00:05", help="when to pick the order, UTC HH:MM[:SS] (default 00:05)")
+    parser.add_argument("--at", default="12:00", help="when to pick the order, UTC HH:MM[:SS] (default 12:00)")
     parser.add_argument("--oid", type=int, help="the order id to follow (default: the back of the best bid queue)")
     args = parser.parse_args()
-    path = Path(args.file) if args.file else samples.fetch("orderlog-zec-30min", quiet=False)
+    path = Path(args.file) if args.file else samples.fetch("orderlog-purr", quiet=False)
 
     replay = aq.Replay(path)
     replay.run(until=0)  # the file's first block: META and the book at 00:00 UTC

@@ -14,7 +14,8 @@ cd alphaquick-examples
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt          # the alphaquick package, with pandas
 
-python orderlog/book_at.py --at 00:15     # the order book of ZEC at 00:15 UTC, with its queues
+python orderlog/book_at.py --at 12:00     # the order book of PURR/USDC at 12:00 UTC, with its queues
+python orderlog/hip4_book.py              # a HIP-4 prediction market: its two books, the chance, its trades
 ```
 
 Python 3.10 or later. The scripts use the
@@ -24,38 +25,100 @@ Python 3.10 or later. The scripts use the
 
 | Script | What it shows |
 |---|---|
-| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet |
-| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points |
-| [`l2/continuity.py`](l2/continuity.py) | Where the recording started or restarted, from the file's `.continuity.jsonl` |
+| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet; no quotes inside a gap in the feed |
+| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap |
+| [`l2/continuity.py`](l2/continuity.py) | Where the recording started, broke and was rebuilt, from the file's `.continuity.jsonl`, and how long each gap left the book unknown |
 
-Default sample: Hyperliquid BTC, 1 November 2026, the whole day (9.1 MB).
+The scripts say what a file holds from its venue code: depth and trades, or a
+best-bid-and-offer feed (`BINANCE_BBO_USDM`, `HYPERLIQUID_BBO`, …: one level
+per side and no trades). Default sample: Hyperliquid BTC, 27 November 2026,
+the whole day (11 MB), with its continuity file. The other free L2 samples of
+that day: `l2-btc-hyperliquid-bbo`, `l2-btc-okx`, `l2-solusdt-binance`,
+`l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`).
 
 ## Hyperliquid order log
 
 | Script | What it shows |
 |---|---|
-| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues, which accounts rest the most orders |
+| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (of both books in a HIP-4 market), which accounts rest the most orders |
 | [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled |
-| [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day: its order events, its fills as maker and taker, its position after each fill |
-| [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day |
+| [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance) |
+| [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day |
+| [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day (in a HIP-4 market, each order at its own book's price) |
 | [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are canceled or filled |
+| [`orderlog/hip4_book.py`](orderlog/hip4_book.py) | A HIP-4 prediction market: what it is (title, question, sides, deployer, settlement), both books as one ladder with each book's orders, the chance it gives, each book's queue at the best prices as placed, the day's trades by kind with system prints apart, and the chance at the end of each hour |
 | [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the market's probability of "Yes" and the mints and merges |
 
-Default samples: Order-Log Replay's ZEC sample (the first 30 minutes of 14
-October 2026, 4.8 MB), and for `hip4_outcome.py` the Fed's October 2026 rate
-decision, "No change", both books, the whole of 23 October 2026 (0.8 MB).
+Default samples, all of 24 November 2026: PURR/USDC spot (15 MB) for
+`book_at`, `queue_position`, `maker_taker` and `order_lifetimes`; xyz:CL, a
+HIP-3 perpetual with the 00:00 positions of 2,166 accounts (470 MB), for
+`positions` and `follow_account`; the HIP-4 market "2026/2027 UEFA Champions
+League winner — Arsenal", both books (1 MB), for `hip4_book` and
+`hip4_outcome`.
 
-Some output, from `python orderlog/queue_position.py`:
+Some output, from `python orderlog/hip4_book.py`:
 
 ```
-order 573619868440: bid 6.46 at 1220.3, account 0xf9109ada2f73c62e9889b45453065f0d99260a2d
-  00:05:00.032311  7 orders ahead, 28.100 in size
-  00:05:00.640776  6 orders ahead, 25.470 in size
-  00:05:02.390101  5 orders ahead, 24.350 in size
-  00:05:02.390101  4 orders ahead, 23.450 in size
-  00:05:02.390101  3 orders ahead, 16.500 in size
-  00:05:02.390101  2 orders ahead, 13.510 in size
-  00:05:02.461857  canceled; filled 0 in all
+2026/2027 UEFA Champions League winner — Arsenal
+  outcome 1481 (HIP4:1481), day 20261124
+  question 199: 2026/2027 UEFA Champions League winner
+  sides: Yes / No; a Yes and a No token together are worth 1
+  template sportsTournamentParticipant (participant=Arsenal)
+  deployer 0x0c46eb73fae2816f219fcf11f50d6d3c59b5819e on out
+  not settled when the file was written
+
+both books at 12:00:00 UTC (block 1,233,014,363 at 11:58:04), in Yes prices; on the No book a bid is a sell of No at 1 - price, an ask a buy:
+    No px Yes ord No ord       size   Yes bid | Yes ask   size       Yes ord No ord No px
+  0.86888       3      2      2,380   0.13112 | 0.13113   2,408      5       5      0.86887
+  0.86889       1      0        747   0.13111 | 0.1313    329        0       1      0.8687
+    0.869       1      0      2,088     0.131 | 0.1314    10         1       0      0.8686
+  …
+
+chance of Yes: 13.11% (mid 0.13112, spread 0.00001); of No: 86.89%
+  Yes book: best buy 0.13112, best sell 0.13113
+  No book: best buy 0.86887, best sell 0.86888
+
+queue to sell No at 0.86888 (2 orders), front first:
+   1.        800  0x67d0e4d1957de64dbec2a815871bc36579615790  oid 615086964039
+   2.         86  0xddafd8c053d8b52e407428a85617b7fa67d08f9a  oid 615091361499
+
+trades of the day: 1,748, tokens and notional in collateral
+kind          trades     tokens   Yes side    No side  what
+first_book       127     20,016   2,660.45       0.00  Yes changed hands
+second_book      209     13,731       0.00  11,926.47  No changed hands
+mint             669     62,784   8,253.49  54,530.51  a buy on each book created pairs
+merge            733     62,372   8,202.37  54,169.63  a sell on each book redeemed pairs
+  -- not book trades; the exchange's candles leave these out --
+system            10        730     182.50     182.50  system prints: settlements, outcome actions
+
+the chance of Yes at the end of each hour (UTC, by the block clock):
+   at   chance   Yes bid   Yes ask
+  …
+16:00   13.11%   0.13111   0.13113
+17:00   13.82%   0.13816   0.13817
+21:00   14.84%   0.14826   0.14844
+24:00   14.83%   0.14827   0.14842
+```
+
+and from `python orderlog/positions.py --top 3`:
+
+```
+xyz:CL, 2026-11-24: 2,166 positions at 00:00 UTC, mid 80.4915
+
+at 12:00:00 UTC: 2,247 open positions, 815,693.50 long against as much short; mid 80.3885; fills checked against their start positions: all agree
+side           size      entry     unrealized  realized today leverage  account
+short    120,000.01    92.8074   1,490,269.29            0.00           0xebe126adabe1a8f08d3ce53b45e7cc994ca14070
+short     88,177.14    80.7194      29,177.70       68,394.02 5x cross  0x46921f6961bdb411b756c9712f6bdb58fbd9164f
+short     87,999.99    88.4143     706,273.27            0.00           0xc5682e404f3d68ea4b461f0a22dfe8d7155de86a
+
+0xebe126adabe1a8f08d3ce53b45e7cc994ca14070 through the day (every 1h, and at each of its first fills):
+  00:00:00  short 120,000.01 at 92.8074 (its POSITION record), unrealized 1,477,909.29
+  01:00:00  short 120,000.01 at 92.8074, mid 80.472, unrealized 1,480,249.29, realized 0.00, 0 fills
+  02:00:00  short 120,000.01 at 92.8074, mid 80.0645, unrealized 1,529,149.29, realized 0.00, 0 fills
+  …
+  12:00:00  short 120,000.01 at 92.8074, mid 80.3885, unrealized 1,490,269.29, realized 0.00, 0 fills
+  end       short 120,000.01 at 92.8074, mid 81.643, unrealized 1,339,729.28, realized 0.00, 0 fills
+  day PnL (realized + unrealized now - unrealized at 00:00, before fees and funding): -138,180.01 over 0 fills
 ```
 
 ## Live feed
@@ -90,14 +153,18 @@ download them with the script it gives you (see
 file to any script:
 
 ```bash
-python orderlog/maker_taker.py data/20261101/PERPS/BTC_HLC_20261101.bin.lz4
-python l2/bars.py data/20261101/BTCUSDT_BINANCE_USDM_20261101.bin.lz4 --every 5s
+python orderlog/maker_taker.py data/20261124/PERPS/BTC_HLC_20261124.bin.lz4
+python orderlog/positions.py data/20261124/PERPS/BTC_HLC_20261124.bin.lz4 --at 18:00
+python l2/bars.py data/20261127/SOLUSDT_BINANCE_USDM_20261127.bin.lz4 --every 5s
 ```
 
 Order-log files come in a folder per kind of market in each day: `PERPS/`
 (`BTC_HLC_…`), `HIP3/` (`xyz_CL_HLC_…` for `xyz:CL`), `SPOT/` (`HYPE_USDC_HLC_…`,
-Hyperliquid's `@107`) and `HIP4/` (`<title>_id<outcome id>_HLC_…`). The
-order-log scripts read what a file is from its META record, not from its name.
+Hyperliquid's `@107`) and `HIP4/` (`<title>_id<outcome id>_HLC_…`), next to
+the day's wallet file `WALLETS_HLC_<day>.jsonl.lz4` (every account with a
+balance at 00:00; `alphaquick.wallets` reads it). The order-log scripts read
+what a file is from its META record, not from its name. Positions are in the
+perpetual files (`PERPS/`, `HIP3/`) published from 29 November 2026.
 
 ## More
 

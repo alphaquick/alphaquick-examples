@@ -6,6 +6,12 @@ on:
   pull_request:
   schedule:
     - cron: "0 6 * * 1"  # weekly: the examples must keep working with the package and the samples
+  workflow_dispatch:
+    inputs:
+      large:
+        description: "Also run positions.py and follow_account.py on the 470 MB xyz:CL sample"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,25 +25,37 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt -r live/requirements.txt
-      # The free samples, fetched once and kept in the Actions cache:
+      # The small free samples, fetched once and kept in the Actions cache:
       # alphaquick.io allows 30 sample downloads an hour per address.
       - uses: actions/cache@v4
         with:
           path: samples-cache
-          key: samples-v1-${{ hashFiles('requirements.txt') }}
+          key: samples-v2-${{ hashFiles('requirements.txt') }}
       - name: Every example, on its default sample
         env:
           ALPHAQUICK_CACHE: samples-cache
         run: |
           set -e
           for script in l2/bars.py l2/book_at.py l2/continuity.py orderlog/book_at.py orderlog/queue_position.py \
-                        orderlog/follow_account.py orderlog/maker_taker.py orderlog/order_lifetimes.py orderlog/hip4_outcome.py; do
+                        orderlog/maker_taker.py orderlog/order_lifetimes.py orderlog/hip4_book.py orderlog/hip4_outcome.py; do
             echo "::group::$script"
             python "$script"
             echo "::endgroup::"
           done
+          OL=samples-cache/samples/hyperliquid-orderlog
           python l2/bars.py --every 1min -o bars-1min.parquet
-          python orderlog/book_at.py --at 00:29:59 --levels 3 --queue 2
+          python orderlog/book_at.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --at 18:00 --levels 3 --queue 2
+          python orderlog/maker_taker.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --top 3
+          python orderlog/follow_account.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4 --fills 5
+          # positions.py on a spot file says where positions are, and fails
+          ! python orderlog/positions.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4
+      - name: positions.py and follow_account.py on xyz:CL (opt-in, 470 MB)
+        if: github.event_name == 'workflow_dispatch' && inputs.large
+        env:
+          ALPHAQUICK_CACHE: samples-large
+        run: |
+          python orderlog/positions.py --top 5
+          python orderlog/follow_account.py --fills 5
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

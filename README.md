@@ -34,7 +34,11 @@ best-bid-and-offer feed (`BINANCE_BBO_USDM`, `HYPERLIQUID_BBO`, …: one level
 per side and no trades). Default sample: Hyperliquid BTC, 27 November 2026,
 the whole day (11 MB), with its continuity file. The other free L2 samples of
 that day: `l2-btc-hyperliquid-bbo`, `l2-btc-okx`, `l2-solusdt-binance`,
-`l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`).
+`l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`). alphaquick 0.3.0
+fetches only the data file of these four: put its continuity file next to it
+(`curl -LO https://alphaquick.io/api/data/samples/l2-depth-trades/<name>.continuity.jsonl`,
+in the folder `alphaquick samples fetch` printed), or the scripts cannot tell
+where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 
 ## Hyperliquid order log
 
@@ -51,8 +55,9 @@ that day: `l2-btc-hyperliquid-bbo`, `l2-btc-okx`, `l2-solusdt-binance`,
 
 Default samples, all of 24 November 2026: PURR/USDC spot (15 MB) for
 `book_at`, `queue_position`, `maker_taker` and `order_lifetimes`; xyz:CL, a
-HIP-3 perpetual with the 00:00 positions of 2,166 accounts (470 MB), for
-`positions` and `follow_account`; the HIP-4 market "2026/2027 UEFA Champions
+HIP-3 perpetual with the 00:00 positions of 2,166 accounts (470 MB, so the
+first run of `positions` or `follow_account` downloads for a while; each then
+takes about a minute), for `positions` and `follow_account`; the HIP-4 market "2026/2027 UEFA Champions
 League winner — Arsenal", both books (1 MB), for `hip4_book` and
 `hip4_outcome`.
 

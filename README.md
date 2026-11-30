@@ -34,11 +34,10 @@ best-bid-and-offer feed (`BINANCE_BBO_USDM`, `HYPERLIQUID_BBO`, …: one level
 per side and no trades). Default sample: Hyperliquid BTC, 27 November 2026,
 the whole day (11 MB), with its continuity file. The other free L2 samples of
 that day: `l2-btc-hyperliquid-bbo`, `l2-btc-okx`, `l2-solusdt-binance`,
-`l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`). alphaquick 0.3.0
-fetches only the data file of these four: put its continuity file next to it
-(`curl -LO https://alphaquick.io/api/data/samples/l2-depth-trades/<name>.continuity.jsonl`,
-in the folder `alphaquick samples fetch` printed), or the scripts cannot tell
-where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
+`l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`, which also
+fetches each one's continuity file from alphaquick 0.3.1 on). For a file you
+downloaded yourself, put its `.continuity.jsonl` next to it, or the scripts
+cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 
 ## Hyperliquid order log
 

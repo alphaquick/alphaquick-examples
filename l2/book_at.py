@@ -28,6 +28,11 @@ def feed_kind(path: Path) -> str:
     return f"{parsed.symbol} on {venue}: depth and trades"
 
 
+def px(value: float) -> str:
+    """A price with the digits it has: 61,656, 0.072167 (two fixed decimals would show 0.07)."""
+    return f"{value:,.8f}".rstrip("0").rstrip(".")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="The L2 book at a moment of the day.")
     parser.add_argument("file", nargs="?", help="an L2 .bin.lz4 file (default: a free sample)")
@@ -66,18 +71,18 @@ def main() -> None:
         if i < len(bids):
             price, size = bids[i]
             cum_bid += size
-            left = f"{cum_bid / aq.SCALE:>14,.4f} {size / aq.SCALE:>12,.4f} {price / aq.SCALE:>12,.2f}"
+            left = f"{cum_bid / aq.SCALE:>14,.4f} {size / aq.SCALE:>12,.4f} {px(price / aq.SCALE):>12}"
         else:
             left = " " * 40
         if i < len(asks):
             price, size = asks[i]
             cum_ask += size
-            right = f"{price / aq.SCALE:<12,.2f} {size / aq.SCALE:<12,.4f} {cum_ask / aq.SCALE:<14,.4f}"
+            right = f"{px(price / aq.SCALE):<12} {size / aq.SCALE:<12,.4f} {cum_ask / aq.SCALE:<14,.4f}"
         print(f"{left} | {right}")
     if bids and asks:
         mid = (bids[0][0] + asks[0][0]) / 2 / aq.SCALE
         spread = (asks[0][0] - bids[0][0]) / aq.SCALE
-        print(f"mid {mid:,.2f}, spread {spread:g} ({spread / mid * 1e4:.2f} bps)")
+        print(f"mid {px(mid)}, spread {spread:g} ({spread / mid * 1e4:.2f} bps)")
 
 
 if __name__ == "__main__":

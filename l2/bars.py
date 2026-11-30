@@ -44,7 +44,12 @@ def main() -> None:
     trades = frames.l2_trades(path).set_index("time")
     if quotes.empty:
         raise SystemExit(f"{path.name} has no complete quote (is it an L2 file?)")
-    gaps = int(quotes["bid"].isna().sum())
+    continuity = Path(str(path).removesuffix(".bin.lz4") + ".continuity.jsonl")
+    if continuity.is_file():
+        gaps = f"{int(quotes['bid'].isna().sum()):,} gaps in the feed"
+    else:
+        gaps = "gaps in the feed not known (no continuity file next to it)"
+        print(f"(no {continuity.name} next to the file: quotes are carried through any gap in the feed)")
     if trades.empty:  # a best-bid-and-offer file
         trades = trades.set_axis(pd.DatetimeIndex([], tz="UTC", name="time"))
 
@@ -68,8 +73,9 @@ def main() -> None:
 
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", None)
-    print(bars.dropna(subset=["bid", "ask"]).head(10).round(4))  # from the first full quote
-    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades, {gaps:,} gaps in the feed, "
+    pd.set_option("display.float_format", lambda v: f"{v:.10g}")  # every digit of a small price
+    print(bars.dropna(subset=["bid", "ask"]).head(10))  # from the first full quote
+    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades, {gaps}, "
           f"from {bars.index[0]:%Y-%m-%d %H:%M:%S} to {bars.index[-1]:%H:%M:%S} UTC")
     print(f"median spread {bars['spread'].median():g}, total volume {bars['volume'].sum():,.4f}, "
           f"final CVD {bars['cvd'].iloc[-1]:+,.4f}")

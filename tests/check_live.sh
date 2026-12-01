@@ -12,12 +12,14 @@ trap 'rm -f "$log"' EXIT
 # or over ws:// to this computer. Without a key, a client that accepts the
 # address stops at the key check; with a key, one that refuses the address
 # stops at the address check, before any connection (its only line is the refusal).
+# Each of these runs ends by itself at once; the timeout is only a guard, long
+# enough for a slow start on a busy machine.
 for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   for url in default wss://feed.example.com/ws ws://localhost:18777/ws ws://127.0.0.1:18777/ws 'ws://[::1]:18777/ws'; do
     if [ "$url" = default ]; then
-      out=$(timeout 5 env -u AQ_FEED_URL -u AQ_API_KEY $client 2>&1) && status=0 || status=$?
+      out=$(timeout 30 env -u AQ_FEED_URL -u AQ_API_KEY $client 2>&1) && status=0 || status=$?
     else
-      out=$(timeout 5 env -u AQ_API_KEY AQ_FEED_URL="$url" $client 2>&1) && status=0 || status=$?
+      out=$(timeout 30 env -u AQ_API_KEY AQ_FEED_URL="$url" $client 2>&1) && status=0 || status=$?
     fi
     if [ "$status" != 1 ] || ! printf '%s\n' "$out" | grep -q 'Set AQ_API_KEY'; then
       echo "FAIL: $client did not accept the address $url (exit $status):"; printf '%s\n' "$out"; exit 1
@@ -25,7 +27,7 @@ for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   done
   for url in ws://example.com/ws ws://127.0.0.1.example.com/ws ws://localhost@example.com/ws \
              ws://10.0.0.1:18777/ws http://127.0.0.1:18777/ws feed.alphaquick.io/ws; do
-    out=$(timeout 5 env AQ_API_KEY=aqk_test AQ_FEED_URL="$url" $client 2>&1) && status=0 || status=$?
+    out=$(timeout 30 env AQ_API_KEY=aqk_test AQ_FEED_URL="$url" $client 2>&1) && status=0 || status=$?
     lines=$(printf '%s\n' "$out" | grep -c . || true)
     if [ "$status" != 1 ] || [ "$lines" != 1 ] || ! printf '%s\n' "$out" | grep -q 'use wss://'; then
       echo "FAIL: $client did not refuse the address $url before connecting (exit $status):"; printf '%s\n' "$out"; exit 1

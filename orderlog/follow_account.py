@@ -47,14 +47,16 @@ def main() -> None:
         account = args.account.lower()
     else:
         fills = Counter()
+        addresses = {}  # account id -> address, from the USER records
         for record in aq.read_orderlog(path):  # a first pass: who traded most
             if type(record) is ol.Trade:
                 fills[record.maker_user_id] += 1
                 fills[record.taker_user_id] += 1
+            elif type(record) is ol.User:
+                addresses[record.user_id] = record.address
         if not fills:
             raise SystemExit(f"{path.name} holds no trades")
-        busiest = fills.most_common(1)[0][0]
-        account = aq.Replay(path).run().address(busiest)
+        account = addresses[fills.most_common(1)[0][0]]
 
     print(f"{replay.meta.coin}, {replay.meta.day}: account {account}")
     user_id = next((u for u, a in replay.accounts.items() if a == account), None)

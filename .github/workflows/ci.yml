@@ -59,8 +59,10 @@ jobs:
           # bars: the quote in force at each bar's end, none inside a gap in the feed, every trade counted
           python tests/check_bars.py bars.parquet
           python tests/check_bars.py bars-1min.parquet --every 1min
-          # bars on made-up files: a side that empties, quotes only, trades only, no record
+          # bars on made-up files: a side that empties, quotes only, trades only, 7 s bars across midnight, no record
           python tests/check_bars_fixtures.py
+          # a made-up HIP-4 market: the hour's mid is read at the end of the block, not mid-block
+          python tests/check_hip4_fixture.py
           # bars on a best-bid-and-offer day: every second, no trade
           L2=samples-cache/samples/l2-depth-trades
           alphaquick samples fetch l2-btc-hyperliquid-bbo

@@ -144,7 +144,7 @@ def report(replay: ol.Replay, user_id: int, moment, last: bool = False) -> None:
 def parse_every(text: str) -> timedelta:
     units = {"min": 60, "h": 3600}
     for unit, seconds in units.items():
-        if text.endswith(unit) and text[: -len(unit)].isdigit():
+        if text.endswith(unit) and text[: -len(unit)].isdigit() and int(text[: -len(unit)]) > 0:
             return timedelta(seconds=int(text[: -len(unit)]) * seconds)
     raise SystemExit(f"--every: {text} is not like 30min or 2h")
 

@@ -14,14 +14,25 @@ const { WebSocketServer } = require('ws');
 const server = http.createServer();
 const wss = new WebSocketServer({ noServer: true });
 let handshakes = 0;
+// MODE=stream_failed: the first connection gets a book, then the relay says it
+// cannot serve the stream and closes. A client must wait 30 s or more before it
+// asks again: any further handshake is reported.
+const streamFailed = process.env.MODE === 'stream_failed';
 server.on('upgrade', (req, socket, head) => {
   handshakes += 1;
-  if (req.headers.authorization !== 'Bearer aqk_test' || handshakes === 1) {
+  if (streamFailed && handshakes > 1) console.log('ASKED AGAIN TOO SOON');
+  if (req.headers.authorization !== 'Bearer aqk_test' || (handshakes === 1 && !streamFailed)) {
     socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     const send = (frame) => ws.send(JSON.stringify(frame));
+    if (streamFailed) {
+      send({ type: 'snapshot', symbol: 'BTC', rows: [{ dir: 0, price: '100', volume: '1' }, { dir: 1, price: '101', volume: '1' }], ts: Date.now() });
+      send({ type: 'relay_status', symbol: 'BTC', event: 'stream_failed', detail: {}, ts: Date.now() });
+      setTimeout(() => ws.terminate(), 100);
+      return;
+    }
     send({ type: 'snapshot', symbol: 'BTC', rows: [{ dir: 0, price: '100.0', volume: '1' }, { dir: 0, price: '99', volume: '2' }, { dir: 1, price: '101.00', volume: '3' }], ts: Date.now() });
     // 100 bid 100.0 deleted as "100", an ask added: 99 / 100.5
     send({ type: 'delta', symbol: 'BTC', rows: [{ dir: 0, price: '100', volume: '0' }, { dir: 1, price: '100.50', volume: '5' }], ts: Date.now() });

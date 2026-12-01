@@ -40,6 +40,7 @@ URL = feed_url(os.environ.get("AQ_FEED_URL", "wss://feed.alphaquick.io/ws?symbol
 KEY = os.environ.get("AQ_API_KEY") or exit("Set AQ_API_KEY to your API key (Settings -> API Keys on alphaquick.io).")
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 GIVE_UP_AFTER = 300  # seconds: a 401 or 403 lasting this long is final
+STREAM_FAILED_WAIT = 30  # seconds to wait, at the least, after the relay says it cannot serve the stream
 
 
 def text(price: Decimal) -> str:
@@ -53,8 +54,13 @@ async def main():
         # price -> volume. A level is keyed by its exact decimal value, not by its text:
         # "100.0" and "100" are the same price (Decimal("100.0") == Decimal("100")).
         bids, asks, fresh = {}, {}, False
+        wait = 0  # the least time before the next attempt
         try:
             # max_size=None: a full-book snapshot can be larger than the 1 MiB default.
+            # websockets pings the relay every 20 s and drops a connection that
+            # stops answering, so a connection lost without a close is noticed.
+            # From 16.1 it also leaves the key out when a redirect leads to
+            # another host (live/requirements.txt asks for that version).
             async with connect(URL, additional_headers=HEADERS, max_size=None) as ws:
                 async for raw in ws:
                     msg = json.loads(raw)
@@ -74,6 +80,10 @@ async def main():
                             print(f"best bid {text(max(bids))}  best ask {text(min(asks))}")
                     elif kind == "gap" or (kind == "relay_status" and msg.get("event") == "source_disconnected"):
                         fresh = False   # stale until the next snapshot: do not act on it
+                    elif kind == "relay_status" and msg.get("event") == "stream_failed":
+                        # The relay cannot serve this instrument now and closes the connection.
+                        fresh, wait = False, STREAM_FAILED_WAIT
+                        print(f"feed: the relay cannot serve this stream now; asking again in {wait} s or more")
                     # ignore every other type
         except InvalidStatus as error:      # the handshake was refused
             status = error.response.status_code
@@ -86,7 +96,7 @@ async def main():
             # Network errors, a broken handshake, a closed connection, a bad frame: reconnect.
             print(f"feed: connection lost ({error or type(error).__name__})")
         # Exponential backoff with full jitter: up to 1 s, 2 s, 4 s … 30 s.
-        await asyncio.sleep(random.uniform(0, min(30, 2 ** failures)))
+        await asyncio.sleep(max(wait, random.uniform(0, min(30, 2 ** failures))))
         failures += 1
 
 

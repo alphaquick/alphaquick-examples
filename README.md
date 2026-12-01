@@ -25,7 +25,7 @@ Python 3.10 or later. The scripts use the
 
 | Script | What it shows |
 |---|---|
-| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. A side left with no level (its last level removed) has no price until it has one again, and the bar no spread. Works on a file with quotes only (best bid and offer) or trades only. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file, [`tests/check_bars_fixtures.py`](tests/check_bars_fixtures.py) on small made-up files |
+| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. A side left with no level (its last level removed) has no price until it has one again, and the bar no spread. Works on a file with quotes only (best bid and offer) or trades only. Bars of any length are counted from 1970-01-01 00:00 UTC, quotes and trades on the same grid, and the script stops if a trade is in no bar. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file, [`tests/check_bars_fixtures.py`](tests/check_bars_fixtures.py) on small made-up files |
 | [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap. It prints the time of the last book update before the moment, and says where the file ends when that is before the moment (a preview cut) |
 | [`l2/continuity.py`](l2/continuity.py) | Where the recording started, broke and was rebuilt, from the file's `.continuity.jsonl`, and how long each gap left the book unknown |
 
@@ -50,7 +50,7 @@ cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 | [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day (in a HIP-4 market, each order at its own book's price) |
 | [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are canceled or filled |
 | [`orderlog/hip4_book.py`](orderlog/hip4_book.py) | A HIP-4 prediction market: what it is (title, question, sides, deployer, settlement), both books as one ladder with each book's orders, the chance it gives, each book's queue at the best prices as placed, the day's trades by kind with system prints apart, and the chance at the end of each hour |
-| [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the market's probability of "Yes" and the mints and merges |
+| [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the market's probability of "Yes" (the mid at the end of the block of the hour's last trade) and the mints and merges. [`tests/check_hip4_fixture.py`](tests/check_hip4_fixture.py) checks it on a small made-up market |
 
 Default samples, all of 24 November 2026: PURR/USDC spot (15 MB) for
 `book_at`, `queue_position`, `maker_taker` and `order_lifetimes`; xyz:CL, a
@@ -130,9 +130,10 @@ short     87,999.99    88.4143     706,273.27            0.00           0xc5682e
 [`live/feed.py`](live/feed.py) and [`live/feed.mjs`](live/feed.mjs) stream one
 book from the AlphaQuick relay and keep it up to date. They connect with your
 API key, rebuild the book from the snapshot and the deltas, stop trusting it
-when the relay says it is stale, and reconnect with backoff. They also keep
-retrying a `401` for a few minutes, because one follows each renewal of your
-subscription.
+when the relay says it is stale, and reconnect with backoff (after 30 seconds
+or more when the relay says it cannot serve the stream, `stream_failed`). They
+also keep retrying a `401` for a few minutes, because one follows each renewal
+of your subscription.
 
 ```bash
 pip install -r live/requirements.txt
@@ -151,6 +152,13 @@ The key is sent to that address with the connection, so both clients check it
 first: `wss://` (encrypted), or `ws://` only to this computer (`localhost`,
 `127.0.0.1`, `::1`) for a stand-in relay; anything else stops them before they
 connect.
+A redirect does not carry the key to another address: the Node client follows
+none, and `websockets` leaves the key out from version 16.1, which
+`live/requirements.txt` asks for (run `pip install -r live/requirements.txt`
+again if yours is older). A connection that goes silent without a close (a
+network failure) is dropped and opened again: `websockets` notices with its
+own pings, and the Node client when it has heard nothing, not even the relay's
+15-second ping, for 45 seconds.
 [`tests/check_live.sh`](tests/check_live.sh) runs both clients against a stand-in
 relay ([`tests/mock_relay.mjs`](tests/mock_relay.mjs)), with no key needed.
 They key each price level by its exact decimal value, not by its text: the

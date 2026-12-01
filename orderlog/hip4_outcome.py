@@ -4,6 +4,7 @@
 
 The file must hold both books of an outcome market (META flag 1). Prices are
 the first side's, as shares of 1, so the mid is the market's probability of it.
+Each hour's mid is the book's at the end of the block of the hour's last trade.
 Without FILE it uses the free sample of the "2026/2027 UEFA Champions League
 winner - Arsenal" market, both books, 24 November 2026 (1 MB).
 orderlog/hip4_book.py shows the books, queues and trades of such a market.
@@ -25,19 +26,34 @@ def main() -> None:
 
     replay = aq.Replay(path)
     kinds = {}  # hour -> Counter of trade kinds, and the size traded
-    mids = {}   # hour -> the mid after the hour's last trade
+    mids = {}   # hour -> the mid at the end of the block of the hour's last trade
+    traded = None  # the hour of a trade whose block has not ended yet
+
+    def note_mid(hour: int) -> None:
+        bid, ask = replay.book.best_bid(), replay.book.best_ask()
+        if bid is not None and ask is not None:
+            mids[hour] = (bid + ask) / 2 / aq.SCALE
+
     for record in replay:
-        if type(record) is ol.Meta and not record.is_outcome:
+        kind = type(record)
+        if kind is ol.Meta and not record.is_outcome:
             raise SystemExit(f"{path.name} is not an outcome market with both books")
-        if type(record) is not ol.Trade:
+        if kind is ol.Block and traded is not None:
+            # A BLOCK changes no order: the book now is the book at the end of
+            # the block before. Read the mid there, not right after the trade:
+            # inside a block the book still holds the taker's own order, which
+            # the block's later records fill or remove, and can look crossed.
+            note_mid(traded)
+            traded = None
+        if kind is not ol.Trade:
             continue
         hour = replay.datetime.hour
         row = kinds.setdefault(hour, Counter())
         row[replay.last_trade_kind.name.lower()] += 1
         row["size"] += record.size
-        bid, ask = replay.book.best_bid(), replay.book.best_ask()
-        if bid is not None and ask is not None:
-            mids[hour] = (bid + ask) / 2 / aq.SCALE
+        traded = hour
+    if traded is not None:
+        note_mid(traded)
 
     if replay.meta is None or replay.outcome is None:
         raise SystemExit(f"{path.name} is not an outcome market with both books (is it an order-log file?)")

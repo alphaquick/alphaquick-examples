@@ -26,6 +26,12 @@ if (!process.env.AQ_API_KEY) {
   process.exit(1);
 }
 const GIVE_UP_AFTER_MS = 5 * 60_000; // a 401 or 403 lasting this long is final
+const STREAM_FAILED_WAIT_MS = 30_000; // the least wait after the relay says it cannot serve the stream
+// The relay sends a ping every 15 seconds. Nothing at all for 45 seconds means
+// the connection died without a close (a network failure): drop it and
+// reconnect. Without this the client would wait on a dead connection for ever.
+// (AQ_FEED_SILENCE_MS sets another time, in milliseconds; the tests use it.)
+const SILENCE_MS = Number(process.env.AQ_FEED_SILENCE_MS ?? 45_000);
 let failures = 0;
 let refusedSince = null;
 
@@ -42,12 +48,27 @@ function canonical(price) {
 }
 
 function connect() {
-  const ws = new WebSocket(URL, { headers: { Authorization: `Bearer ${process.env.AQ_API_KEY}` } });
+  const ws = new WebSocket(URL, {
+    headers: { Authorization: `Bearer ${process.env.AQ_API_KEY}` },
+    handshakeTimeout: 10_000, // a handshake that hangs is a failed attempt
+  });
   const bids = new Map(); // canonical price -> volume (text)
   const asks = new Map();
   let fresh = false; // true from a snapshot until the book can no longer be trusted
+  let wait = 0; // the least time before the next attempt
+  let watchdog = null;
+  const heard = () => { // a frame or a ping arrived: the connection is alive
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      console.error(`feed: nothing from the relay for ${SILENCE_MS / 1000} s; reconnecting`);
+      ws.terminate(); // runs the 'close' handler below
+    }, SILENCE_MS);
+  };
+  ws.on('open', heard);
+  ws.on('ping', heard);
 
   ws.on('message', (data) => {
+    heard();
     const msg = JSON.parse(data);
     if (msg.type === 'snapshot' || msg.type === 'delta') {
       if (msg.type === 'snapshot') {
@@ -67,6 +88,10 @@ function connect() {
       }
     } else if (msg.type === 'gap' || (msg.type === 'relay_status' && msg.event === 'source_disconnected')) {
       fresh = false; // stale until the next snapshot: do not act on it
+    } else if (msg.type === 'relay_status' && msg.event === 'stream_failed') {
+      // The relay cannot serve this instrument now and closes the connection.
+      fresh = false; wait = STREAM_FAILED_WAIT_MS;
+      console.error(`feed: the relay cannot serve this stream now; asking again in ${wait / 1000} s or more`);
     }
     // ignore every other type
   });
@@ -79,12 +104,13 @@ function connect() {
   });
 
   ws.on('close', () => {
+    clearTimeout(watchdog);
     if (refusedSince && Date.now() - refusedSince > GIVE_UP_AFTER_MS) {
       console.error('feed: refused for 5 minutes; check the key and the subscription');
       return;
     }
     // Exponential backoff with full jitter: up to 1 s, 2 s, 4 s … 30 s.
-    const delay = Math.random() * Math.min(30_000, 1000 * 2 ** failures++);
+    const delay = Math.max(wait, Math.random() * Math.min(30_000, 1000 * 2 ** failures++));
     setTimeout(connect, delay);
   });
 }

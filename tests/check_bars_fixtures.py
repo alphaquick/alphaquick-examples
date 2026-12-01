@@ -7,6 +7,9 @@
   the 100 bid, no ask and no spread, and the trade counts; then 102.
 - Quotes only (a best-bid-and-offer file): bars with no trade and no volume.
 - Trades only: bars with the trades and no quote.
+- A bar length that does not divide a day (7 s), in a file whose first quote
+  is stamped just before midnight and whose trades come after it: quotes and
+  trades are on one grid of bars, and every trade is in them.
 - A file with no record: bars.py says so and fails.
 Each made-up file is also checked with tests/check_bars.py.
 """
@@ -62,12 +65,14 @@ def l2_file(folder: Path, name: str, records: list[bytes]) -> Path:
     return path
 
 
-def bars_of(path: Path) -> pd.DataFrame:
+def bars_of(path: Path, every: str = "1s") -> pd.DataFrame:
     out = path.with_suffix(".parquet")
-    run = subprocess.run([sys.executable, str(BARS), str(path), "-o", str(out)], capture_output=True, text=True)
+    run = subprocess.run([sys.executable, str(BARS), str(path), "--every", every, "-o", str(out)],
+                         capture_output=True, text=True)
     if run.returncode != 0:
         raise SystemExit(f"FAIL: bars.py on {path.name} failed:\n{run.stdout}{run.stderr}")
-    check = subprocess.run([sys.executable, str(CHECK), str(out), str(path)], capture_output=True, text=True)
+    check = subprocess.run([sys.executable, str(CHECK), str(out), str(path), "--every", every],
+                           capture_output=True, text=True)
     if check.returncode != 0:
         raise SystemExit(f"FAIL: check_bars.py on {path.name}:\n{check.stdout}{check.stderr}")
     return pd.read_parquet(out)
@@ -114,6 +119,22 @@ def main() -> None:
             [NAN, NAN, NAN, 1, 1, 0],
             [NAN, NAN, NAN, 0, 0, 0],
             [NAN, NAN, NAN, 1, 2, 2],
+        ])
+
+        # 2026-10-23 00:00:00 is 6 s into a 7 s bar counted from 1970: the bars start at -6 s, 1 s, 8 s, 15 s.
+        across_midnight = l2_file(folder, "MIDNIGHT", [
+            depth(-0.5, 100, 1, BUY | CLEAR), depth(-0.5, 101, 1, SELL | END),  # 23:59:59.5 the day before
+            trade(3.0, 100.5, 1, 1, 1), trade(8.0, 100.5, 1, 1, 2), trade(13.0, 100.5, 1, 1, 3),
+            depth(20, 100.2, 1, BUY | END),
+        ])
+        bars = bars_of(across_midnight, every="7s")
+        if str(bars.index[0]) != "2026-10-22 23:59:54+00:00":
+            raise SystemExit(f"FAIL: 7 s bars start at {bars.index[0]}, not on the grid counted from 1970")
+        expect("7 s bars across midnight: quotes and trades on one grid, every trade counted", bars, columns, [
+            [100, 101, 1, 0, 0, 0],
+            [100, 101, 1, 1, 1, 0],
+            [100, 101, 1, 2, 2, 0],
+            [100.2, 101, 0.8, 0, 0, 0],
         ])
 
         empty = l2_file(folder, "EMPTY", [])

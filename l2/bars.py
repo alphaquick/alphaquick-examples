@@ -68,15 +68,24 @@ def main() -> None:
     # then made missing again: a bar with no row keeps the state of the bar
     # before it, a missing side or an unknown book included.
     gap = float("-inf")
-    state = quotes[["bid", "ask"]].fillna(gap).resample(args.every).last()
+
+    def per_bar(rows):
+        # One grid for quotes and trades, counted from 1970-01-01 00:00 UTC.
+        # pandas' default starts each series' grid at the midnight before its
+        # own first row: with a bar length that does not divide a day (7s),
+        # quotes that begin just before midnight and trades that begin after
+        # it would then fall on two different grids.
+        return rows.resample(args.every, origin="epoch")
+
+    state = per_bar(quotes[["bid", "ask"]].fillna(gap)).last()
     buys = trades["volume"].where(trades["side"] == "buy", 0.0)
     sells = trades["volume"].where(trades["side"] == "sell", 0.0)
     flow = pd.DataFrame({
-        "volume": trades["volume"].resample(args.every).sum(),
-        "buy_volume": buys.resample(args.every).sum(),
-        "sell_volume": sells.resample(args.every).sum(),
-        "trades": trades["volume"].resample(args.every).count(),
-        "notional": (trades["price"] * trades["volume"]).resample(args.every).sum(),
+        "volume": per_bar(trades["volume"]).sum(),
+        "buy_volume": per_bar(buys).sum(),
+        "sell_volume": per_bar(sells).sum(),
+        "trades": per_bar(trades["volume"]).count(),
+        "notional": per_bar(trades["price"] * trades["volume"]).sum(),
     })
     bars = state.join(flow, how="outer")
     # One row per bar from the first quote or trade to the last, none missing.
@@ -87,6 +96,9 @@ def main() -> None:
     bars["vwap"] = bars["notional"] / bars["volume"].where(bars["volume"] > 0)
     bars["cvd"] = (bars["buy_volume"] - bars["sell_volume"]).cumsum()  # cumulative volume delta
     bars = bars.drop(columns="notional")
+    if int(bars["trades"].sum()) != len(trades):  # every trade belongs to one bar
+        raise SystemExit(f"the bars hold {int(bars['trades'].sum()):,} of the file's {len(trades):,} trades: "
+                         f"--every {args.every} does not make one grid of bars")
 
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", None)

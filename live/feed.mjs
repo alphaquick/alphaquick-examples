@@ -13,9 +13,21 @@ const GIVE_UP_AFTER_MS = 5 * 60_000; // a 401 or 403 lasting this long is final
 let failures = 0;
 let refusedSince = null;
 
+// A level is keyed by its exact decimal value, not by its text: "100.0", "100"
+// and "100.00" are one price. canonical() writes it one way (no leading or
+// trailing zeros), so the keys compare exactly; Number() is used only to order
+// the keys when picking the best price.
+function canonical(price) {
+  let [whole, frac = ''] = String(price).trim().split('.');
+  frac = frac.replace(/0+$/, '');
+  whole = whole.replace(/^(-?)0+(?=\d)/, '$1');
+  const text = frac ? `${whole}.${frac}` : whole;
+  return text === '-0' ? '0' : text;
+}
+
 function connect() {
   const ws = new WebSocket(URL, { headers: { Authorization: `Bearer ${process.env.AQ_API_KEY}` } });
-  const bids = new Map(); // price -> volume, both kept as strings
+  const bids = new Map(); // canonical price -> volume (text)
   const asks = new Map();
   let fresh = false; // true from a snapshot until the book can no longer be trusted
 
@@ -28,11 +40,13 @@ function connect() {
       }
       for (const { dir, price, volume } of msg.rows) {
         const side = dir === 0 ? bids : asks;
-        if (Number(volume) === 0) side.delete(price); else side.set(price, volume);
+        const key = canonical(price);
+        if (Number(volume) === 0) side.delete(key); else side.set(key, volume);
       }
       if (fresh && bids.size && asks.size) {
-        const bestBid = Math.max(...[...bids.keys()].map(Number));
-        const bestAsk = Math.min(...[...asks.keys()].map(Number));
+        const best = (keys, pick) => keys.reduce((a, b) => (pick(Number(b), Number(a)) ? b : a));
+        const bestBid = best([...bids.keys()], (b, a) => b > a);
+        const bestAsk = best([...asks.keys()], (b, a) => b < a);
         console.log(`best bid ${bestBid}  best ask ${bestAsk}`);
       }
     } else if (msg.type === 'gap' || (msg.type === 'relay_status' && msg.event === 'source_disconnected')) {

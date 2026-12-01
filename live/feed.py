@@ -5,6 +5,7 @@ import json
 import os
 import random
 import time
+from decimal import Decimal
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
@@ -16,10 +17,17 @@ HEADERS = {"Authorization": f"Bearer {KEY}"}
 GIVE_UP_AFTER = 300  # seconds: a 401 or 403 lasting this long is final
 
 
+def text(price: Decimal) -> str:
+    """A price as plain digits: 100, 100.5, 0.0001."""
+    return format(price.normalize(), "f")
+
+
 async def main():
     failures, refused_since = 0, None
     while True:
-        bids, asks, fresh = {}, {}, False   # price -> volume, both kept as strings
+        # price -> volume. A level is keyed by its exact decimal value, not by its text:
+        # "100.0" and "100" are the same price (Decimal("100.0") == Decimal("100")).
+        bids, asks, fresh = {}, {}, False
         try:
             # max_size=None: a full-book snapshot can be larger than the 1 MiB default.
             async with connect(URL, additional_headers=HEADERS, max_size=None) as ws:
@@ -32,12 +40,13 @@ async def main():
                             fresh, failures, refused_since = True, 0, None
                         for row in msg["rows"]:
                             side = bids if row["dir"] == 0 else asks
-                            if float(row["volume"]) == 0:
-                                side.pop(row["price"], None)
+                            price = Decimal(row["price"])
+                            if Decimal(row["volume"]) == 0:
+                                side.pop(price, None)
                             else:
-                                side[row["price"]] = row["volume"]
+                                side[price] = Decimal(row["volume"])
                         if fresh and bids and asks:
-                            print(f"best bid {max(map(float, bids))}  best ask {min(map(float, asks))}")
+                            print(f"best bid {text(max(bids))}  best ask {text(min(asks))}")
                     elif kind == "gap" or (kind == "relay_status" and msg.get("event") == "source_disconnected"):
                         fresh = False   # stale until the next snapshot: do not act on it
                     # ignore every other type

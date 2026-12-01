@@ -4,7 +4,10 @@
 
 It works on a best-bid-and-offer file too (BINANCE_BBO_USDM, HYPERLIQUID_BBO,
 ...), which has quotes and no trades. Quotes are left out inside the gaps the
-continuity file next to the data file lists (a bar there keeps no quote).
+continuity file next to the data file lists: a bar that ends inside a gap, from
+the break until the fresh book after it, has no bid, ask or spread, while its
+trades still count. A bar with no update keeps the quote of the bar before only
+while the book is known.
 Without FILE it uses the free sample of Hyperliquid BTC for 27 November 2026
 (11 MB, downloaded once). The bars are printed and saved as Parquet.
 """
@@ -53,7 +56,12 @@ def main() -> None:
     if trades.empty:  # a best-bid-and-offer file
         trades = trades.set_axis(pd.DatetimeIndex([], tz="UTC", name="time"))
 
-    bars = quotes[["bid", "ask"]].resample(args.every).last()
+    # The quote in force at the end of each bar: the bar's last row, a gap row
+    # included. pandas' last() skips missing values, so a gap is held as a
+    # marker until the bars are filled forward, then made missing again: a bar
+    # with no row keeps the state of the bar before it, known or not.
+    gap = float("-inf")
+    state = quotes[["bid", "ask"]].fillna(gap).resample(args.every).last()
     buys = trades["volume"].where(trades["side"] == "buy", 0.0)
     sells = trades["volume"].where(trades["side"] == "sell", 0.0)
     flow = pd.DataFrame({
@@ -63,8 +71,10 @@ def main() -> None:
         "trades": trades["volume"].resample(args.every).count(),
         "notional": (trades["price"] * trades["volume"]).resample(args.every).sum(),
     })
-    bars = bars.join(flow, how="outer")
-    bars[["bid", "ask"]] = bars[["bid", "ask"]].ffill()  # a bar with no update keeps the last quote
+    bars = state.join(flow, how="outer")
+    # One row per bar from the first quote or trade to the last, none missing.
+    bars = bars.reindex(pd.date_range(bars.index[0], bars.index[-1], freq=args.every, name="time"))
+    bars[["bid", "ask"]] = bars[["bid", "ask"]].ffill().replace(gap, float("nan"))
     bars[flow.columns] = bars[flow.columns].fillna(0)
     bars["spread"] = bars["ask"] - bars["bid"]
     bars["vwap"] = bars["notional"] / bars["volume"].where(bars["volume"] > 0)
@@ -75,7 +85,9 @@ def main() -> None:
     pd.set_option("display.max_columns", None)
     pd.set_option("display.float_format", lambda v: f"{v:.10g}")  # every digit of a small price
     print(bars.dropna(subset=["bid", "ask"]).head(10))  # from the first full quote
-    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades, {gaps}, "
+    unquoted = int(bars["bid"].isna().sum())
+    print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades ({int(bars['trades'].sum()):,} in the bars), "
+          f"{gaps}, {unquoted:,} bars without a quote, "
           f"from {bars.index[0]:%Y-%m-%d %H:%M:%S} to {bars.index[-1]:%H:%M:%S} UTC")
     print(f"median spread {bars['spread'].median():g}, total volume {bars['volume'].sum():,.4f}, "
           f"final CVD {bars['cvd'].iloc[-1]:+,.4f}")

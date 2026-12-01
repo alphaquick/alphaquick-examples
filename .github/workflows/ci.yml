@@ -49,6 +49,28 @@ jobs:
           python orderlog/follow_account.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4 --fills 5
           # positions.py on a spot file says where positions are, and fails
           ! python orderlog/positions.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4
+      - name: The outputs, not only the exit codes
+        env:
+          ALPHAQUICK_CACHE: samples-cache
+        run: |
+          set -e
+          OL=samples-cache/samples/hyperliquid-orderlog
+          # bars: the quote in force at each bar's end, none inside a gap in the feed, every trade counted
+          python tests/check_bars.py bars.parquet
+          python tests/check_bars.py bars-1min.parquet --every 1min
+          # HIP-4: each side's own queue at the best bid; 00:41 has only No orders there
+          python orderlog/queue_position.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --at 00:41 | tee queue.txt
+          grep -q "best bid 0.13175, Yes book: no orders" queue.txt
+          grep -q "best bid 0.13175, No book: 50, 48, 14" queue.txt
+          grep -q "sell 14 No at 0.86825" queue.txt
+          grep -q "filled 14 at 0.86825" queue.txt
+          # positions on a file that ends early (Order-Log Replay's 15-minute xyz:CL cut) says so
+          curl -sfL -o clip.bin.lz4 https://alphaquick.io/orderlog/sample/xyz_CL_HLC_20261124_sample.bin.lz4
+          echo "305cafed76787ba6965e44c163e1d99acc744dbca5288374468c4fb8c53e0d8f  clip.bin.lz4" | sha256sum -c -
+          python orderlog/positions.py clip.bin.lz4 --at 12:00 --top 1 | tee positions.txt
+          grep -q "as of the file's last block before then (00:14:59.884)" positions.txt
+          grep -q "PnL through 00:14:59 UTC" positions.txt
+          grep -q "The file ends at 00:14:59.884 UTC, before 12:00:00" positions.txt
       - name: positions.py and follow_account.py on xyz:CL (opt-in, 470 MB)
         if: github.event_name == 'workflow_dispatch' && inputs.large
         env:

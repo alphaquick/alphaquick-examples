@@ -9,6 +9,12 @@ exchange's entry rule, so the position, entry price and realized PnL of every
 account are known at every moment; unrealized PnL is at the book's mid (the
 files hold no mark price), all before fees and funding.
 
+The positions at --at are those of the file's last block at or before it, and
+that block's time is printed with them: in a file that ends early (a preview
+cut, such as Order-Log Replay's 15-minute xyz:CL sample) or a quiet market,
+it can be well before --at. The account's day PnL is likewise "through" the
+file's last block.
+
 Without --account it follows the largest position at --at. Without FILE it
 uses the free sample of xyz:CL (a HIP-3 oil contract), 24 November 2026, with
 the 00:00 positions of 2,166 accounts (470 MB, downloaded once).
@@ -57,10 +63,12 @@ def main() -> None:
 
     # The largest positions at the moment.
     replay.run(until=aq.datetime_to_ticks(moment))
+    observed = replay.block.datetime if replay.block is not None else midnight
     mid = replay.book.mid()
     held = sorted((p for p in replay.positions.values() if p.size), key=lambda p: (-abs(p.size), p.user_id))
     longs = sum(p.size for p in held if p.size > 0)
-    print(f"\nat {moment:%H:%M:%S} UTC: {len(held):,} open positions, {longs / aq.SCALE:,.2f} long against as "
+    print(f"\nat {moment:%H:%M:%S} UTC, as of the file's last block before then ({observed:%H:%M:%S.%f}"[:-3] + "): "
+          f"{len(held):,} open positions, {longs / aq.SCALE:,.2f} long against as "
           f"much short; mid {price(mid)}; fills checked against their start positions: "
           f"{'all agree' if replay.position_mismatches == 0 else f'{replay.position_mismatches:,} differ'}")
     print(f"{'side':<6} {'size':>12} {'entry':>10} {'unrealized':>14} {'realized today':>15} {'leverage':>8}  account")
@@ -108,18 +116,22 @@ def main() -> None:
             print(f"  {replay.datetime:%H:%M:%S}  {role} {'bought' if bought else 'sold'} {record.size / aq.SCALE:,.2f} "
                   f"at {price(record.price)} -> {p.size / aq.SCALE:+,.2f} at {price(p.entry_price)}, "
                   f"realized {money(p.realized)}")
-    report(replay, user_id, None)
+    end = replay.block.datetime if replay.block is not None else midnight
+    report(replay, user_id, end, last=True)
     p = replay.position(user_id)
     if p is not None and start_mid is not None and replay.book.mid() is not None:
         day_pnl = p.day_pnl(replay.book.mid(), start_mid)
-        print(f"  day PnL (realized + unrealized now - unrealized at 00:00, before fees and funding): {money(day_pnl)}"
-              f" over {p.fills:,} fills")
+        print(f"  PnL through {end:%H:%M:%S} UTC (realized + unrealized then - unrealized at 00:00, before fees "
+              f"and funding): {money(day_pnl)} over {p.fills:,} fills")
+    if end < moment:
+        print(f"\nThe file ends at {end:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the positions above are "
+              f"as of then, not {moment:%H:%M}, and the PnL covers only the day up to then.")
 
 
-def report(replay: ol.Replay, user_id: int, moment) -> None:
+def report(replay: ol.Replay, user_id: int, moment, last: bool = False) -> None:
     p = replay.position(user_id)
     mid = replay.book.mid()
-    when = "end     " if moment is None else f"{moment:%H:%M:%S}"
+    when = f"{moment:%H:%M:%S}" + (" (the file's last block)" if last else "")
     if p is None:
         print(f"  {when}  no position")
         return

@@ -2,9 +2,9 @@
 
     python tests/check_bars.py BARS.parquet [L2 FILE] [--every 1s]
 
-- Every bar's bid and ask are the quote in force at the bar's end: the last
-  quote row before it, and none when that row is a gap (from a break in the
-  feed until the fresh book after it).
+- Every bar's bid and ask are the ones in force at the bar's end: the last
+  book row before it, none when that row is a gap (from a break in the feed
+  until the fresh book after it), and no price for a side without levels.
 - No whole bar inside a gap of the continuity file (from its gap line to the
   seed that ends it, at the seed's venue time when it has one) has a quote.
 - The bars hold every trade of the file, with the same volume.
@@ -32,22 +32,22 @@ def main() -> None:
     step = pd.Timedelta(args.every)
     failures = []
 
-    # 1. The quote at each bar's end.
-    quotes = frames.l2_quotes(path)
+    # 1. The quote at each bar's end, a side without levels included.
+    quotes = frames.l2_quotes(path, one_sided=True)
     times = quotes["time"].to_numpy()
     ends = (bars.index + step).to_numpy()
-    last = np.searchsorted(times, ends, side="left") - 1  # the last row before the bar's end
-    known = last >= 0
-    expected_bid = np.where(known, quotes["bid"].to_numpy()[np.clip(last, 0, None)], np.nan)
-    expected_ask = np.where(known, quotes["ask"].to_numpy()[np.clip(last, 0, None)], np.nan)
-    for column, expected in (("bid", expected_bid), ("ask", expected_ask)):
+    last = np.searchsorted(times, ends, side="left") - 1  # the last row before the bar's end (-1: none yet)
+    for column in ("bid", "ask"):
+        values = np.append(quotes[column].to_numpy(dtype=float), np.nan)  # [-1] is the missing value
+        expected = values[last]
         got = bars[column].to_numpy()
         wrong = ~((np.isnan(got) & np.isnan(expected)) | (got == expected))
         if wrong.any():
             failures.append(f"{int(wrong.sum()):,} bars have a {column} other than the quote in force at their end, "
                             f"first at {bars.index[wrong.argmax()]}")
-    if bars["spread"].notna().sum() != bars["bid"].notna().sum():
-        failures.append("a bar without a quote has a spread")
+    two_sided = bars["bid"].notna() & bars["ask"].notna()
+    if not bars["spread"].notna().equals(two_sided):
+        failures.append("a bar has a spread without both a bid and an ask, or none with both")
 
     # 2. Bars wholly inside a gap of the continuity file have no quote.
     continuity = l2.continuity_path(path)

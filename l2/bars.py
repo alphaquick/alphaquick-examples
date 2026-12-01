@@ -7,7 +7,10 @@ It works on a best-bid-and-offer file too (BINANCE_BBO_USDM, HYPERLIQUID_BBO,
 continuity file next to the data file lists: a bar that ends inside a gap, from
 the break until the fresh book after it, has no bid, ask or spread, while its
 trades still count. A bar with no update keeps the quote of the bar before only
-while the book is known.
+while the book is known. A side of the book with no level at a bar's end (its
+last level was removed) has no price in that bar, and the bar has no spread;
+the other side keeps its price. A file with trades and no book gives bars of
+trades only.
 Without FILE it uses the free sample of Hyperliquid BTC for 27 November 2026
 (11 MB, downloaded once). The bars are printed and saved as Parquet.
 """
@@ -41,15 +44,18 @@ def main() -> None:
     path = Path(args.file) if args.file else samples.fetch("l2-btc-hyperliquid", quiet=False)
 
     print(feed_kind(path))
-    # The best bid and ask whenever the book is consistent and known (a gap in the
-    # feed is a row of missing values), and every trade.
-    quotes = frames.l2_quotes(path).set_index("time")
+    # The best bid and ask after every update while the book is consistent and
+    # known, a side without levels as a missing price (one_sided), a gap in the
+    # feed as a row with known False; and every trade.
+    quotes = frames.l2_quotes(path, one_sided=True).set_index("time")
     trades = frames.l2_trades(path).set_index("time")
+    if quotes.empty and trades.empty:
+        raise SystemExit(f"{path.name} has no book update and no trade (is it an L2 file?)")
     if quotes.empty:
-        raise SystemExit(f"{path.name} has no complete quote (is it an L2 file?)")
+        print("(no book in the file: the bars have trades and no quote)")
     continuity = Path(str(path).removesuffix(".bin.lz4") + ".continuity.jsonl")
     if continuity.is_file():
-        gaps = f"{int(quotes['bid'].isna().sum()):,} gaps in the feed"
+        gaps = f"{int((~quotes['known']).sum()):,} gaps in the feed"
     else:
         gaps = "gaps in the feed not known (no continuity file next to it)"
         print(f"(no {continuity.name} next to the file: quotes are carried through any gap in the feed)")
@@ -57,9 +63,10 @@ def main() -> None:
         trades = trades.set_axis(pd.DatetimeIndex([], tz="UTC", name="time"))
 
     # The quote in force at the end of each bar: the bar's last row, a gap row
-    # included. pandas' last() skips missing values, so a gap is held as a
-    # marker until the bars are filled forward, then made missing again: a bar
-    # with no row keeps the state of the bar before it, known or not.
+    # and a side without levels included. pandas' last() skips missing values,
+    # so a missing price is held as a marker until the bars are filled forward,
+    # then made missing again: a bar with no row keeps the state of the bar
+    # before it, a missing side or an unknown book included.
     gap = float("-inf")
     state = quotes[["bid", "ask"]].fillna(gap).resample(args.every).last()
     buys = trades["volume"].where(trades["side"] == "buy", 0.0)
@@ -85,9 +92,9 @@ def main() -> None:
     pd.set_option("display.max_columns", None)
     pd.set_option("display.float_format", lambda v: f"{v:.10g}")  # every digit of a small price
     print(bars.dropna(subset=["bid", "ask"]).head(10))  # from the first full quote
-    unquoted = int(bars["bid"].isna().sum())
+    unquoted = int(bars["spread"].isna().sum())  # no bid, no ask, or neither
     print(f"\n{len(bars):,} bars of {args.every}, {len(trades):,} trades ({int(bars['trades'].sum()):,} in the bars), "
-          f"{gaps}, {unquoted:,} bars without a quote, "
+          f"{gaps}, {unquoted:,} bars without a two-sided quote, "
           f"from {bars.index[0]:%Y-%m-%d %H:%M:%S} to {bars.index[-1]:%H:%M:%S} UTC")
     print(f"median spread {bars['spread'].median():g}, total volume {bars['volume'].sum():,.4f}, "
           f"final CVD {bars['cvd'].iloc[-1]:+,.4f}")

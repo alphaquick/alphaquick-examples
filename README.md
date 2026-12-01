@@ -25,8 +25,8 @@ Python 3.10 or later. The scripts use the
 
 | Script | What it shows |
 |---|---|
-| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file |
-| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap |
+| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. A side left with no level (its last level removed) has no price until it has one again, and the bar no spread. Works on a file with quotes only (best bid and offer) or trades only. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file, [`tests/check_bars_fixtures.py`](tests/check_bars_fixtures.py) on small made-up files |
+| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap. It prints the time of the last book update before the moment, and says where the file ends when that is before the moment (a preview cut) |
 | [`l2/continuity.py`](l2/continuity.py) | Where the recording started, broke and was rebuilt, from the file's `.continuity.jsonl`, and how long each gap left the book unknown |
 
 The scripts say what a file holds from its venue code: depth and trades, or a
@@ -43,7 +43,7 @@ cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 
 | Script | What it shows |
 |---|---|
-| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (of both books in a HIP-4 market), which accounts rest the most orders |
+| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (of both books in a HIP-4 market), which accounts rest the most orders. It prints the file's last block before the moment, and says where the file ends when that is before the moment (a preview cut) |
 | [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market each side ("Yes", "No") has its own book and queue: it lists both at the best bid and follows the order in its own book |
 | [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance) |
 | [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day. It prints the time of the file's last block before the moment, and labels the PnL "through" the file's last block: a file that ends early (a preview cut) says so |
@@ -147,6 +147,10 @@ The live feed needs a
 free for first-time subscribers) and an
 [API key](https://docs.alphaquick.io/guides/api-keys).
 Change the instrument and channel in the `URL` line, or set `AQ_FEED_URL`.
+The key is sent to that address with the connection, so both clients check it
+first: `wss://` (encrypted), or `ws://` only to this computer (`localhost`,
+`127.0.0.1`, `::1`) for a stand-in relay; anything else stops them before they
+connect.
 [`tests/check_live.sh`](tests/check_live.sh) runs both clients against a stand-in
 relay ([`tests/mock_relay.mjs`](tests/mock_relay.mjs)), with no key needed.
 They key each price level by its exact decimal value, not by its text: the

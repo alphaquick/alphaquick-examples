@@ -1,14 +1,30 @@
 // feed.mjs: stream one book from the AlphaQuick relay and keep it up to date.
 // npm install, then: AQ_API_KEY=aqk_live_v1_… node feed.mjs (Node.js 18 or later)
+import { isIPv4 } from 'node:net';
 import WebSocket from 'ws';
+
+// The address, checked before anything is sent: the key goes to it in a header.
+// wss:// (encrypted) is required; ws:// only to this computer (localhost,
+// 127.x.x.x, ::1), for a stand-in relay such as tests/mock_relay.mjs.
+function feedUrl(text) {
+  let url = null;
+  try { url = new globalThis.URL(text); } catch { /* not an address */ }
+  const host = url?.hostname.replace(/^\[|\]$/g, '') ?? '';
+  const loopback = host === 'localhost' || host === '::1' || (isIPv4(host) && host.startsWith('127.'));
+  if ((url?.protocol === 'wss:' && host) || (url?.protocol === 'ws:' && loopback)) return text;
+  console.error(`AQ_FEED_URL (${url ? `${url.protocol}//${host}` : 'not an address'}): use wss://, since the API key is `
+    + 'sent with the connection; ws:// is allowed only to this computer (localhost, 127.0.0.1, ::1)');
+  process.exit(1);
+}
+
+// Pick the instrument and channel here; AQ_FEED_URL overrides the whole address,
+// and the key is sent only to that address.
+const URL = feedUrl(process.env.AQ_FEED_URL ?? 'wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100');
 
 if (!process.env.AQ_API_KEY) {
   console.error('Set AQ_API_KEY to your API key (Settings -> API Keys on alphaquick.io).');
   process.exit(1);
 }
-
-// Pick the instrument and channel here; AQ_FEED_URL overrides the whole address.
-const URL = process.env.AQ_FEED_URL ?? 'wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100';
 const GIVE_UP_AFTER_MS = 5 * 60_000; // a 401 or 403 lasting this long is final
 let failures = 0;
 let refusedSince = null;

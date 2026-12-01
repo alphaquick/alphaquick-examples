@@ -48,7 +48,8 @@ jobs:
           python orderlog/maker_taker.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --top 3
           python orderlog/follow_account.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4 --fills 5
           # positions.py on a spot file says where positions are, and fails
-          ! python orderlog/positions.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4
+          # (not "! command": set -e does not stop on a negated command)
+          if python orderlog/positions.py $OL/SPOT/PURR_USDC_HLC_20261124.bin.lz4; then exit 1; fi
       - name: The outputs, not only the exit codes
         env:
           ALPHAQUICK_CACHE: samples-cache
@@ -58,6 +59,15 @@ jobs:
           # bars: the quote in force at each bar's end, none inside a gap in the feed, every trade counted
           python tests/check_bars.py bars.parquet
           python tests/check_bars.py bars-1min.parquet --every 1min
+          # bars on made-up files: a side that empties, quotes only, trades only, no record
+          python tests/check_bars_fixtures.py
+          # bars on a best-bid-and-offer day: every second, no trade
+          L2=samples-cache/samples/l2-depth-trades
+          alphaquick samples fetch l2-btc-hyperliquid-bbo
+          python l2/bars.py $L2/BTC_HYPERLIQUID_BBO_20261127.bin.lz4 -o bbo.parquet | tee bbo.txt
+          grep -q "86,400 bars of 1s, 0 trades (0 in the bars), 10 gaps in the feed" bbo.txt
+          grep -q "total volume 0.0000" bbo.txt
+          python tests/check_bars.py bbo.parquet $L2/BTC_HYPERLIQUID_BBO_20261127.bin.lz4
           # HIP-4: each side's own queue at the best bid; 00:41 has only No orders there
           python orderlog/queue_position.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --at 00:41 | tee queue.txt
           grep -q "best bid 0.13175, Yes book: no orders" queue.txt
@@ -71,6 +81,21 @@ jobs:
           grep -q "as of the file's last block before then (00:14:59.884)" positions.txt
           grep -q "PnL through 00:14:59 UTC" positions.txt
           grep -q "The file ends at 00:14:59.884 UTC, before 12:00:00" positions.txt
+          # book_at on the two previews, which end before noon: the last update's time, and where the file ends
+          python orderlog/book_at.py clip.bin.lz4 --at 12:00 --levels 3 --queue 1 | tee ol-noon.txt
+          grep -q "xyz:CL at 2026-11-24 12:00:00 UTC, as of the last block before then (block 1,232,425,848, 00:14:59.884): 2,590 resting orders" ol-noon.txt
+          grep -q "The file ends at 00:14:59.884 UTC, before 12:00:00: the book above is as of then, not 12:00" ol-noon.txt
+          python orderlog/book_at.py clip.bin.lz4 --at 00:10 --levels 3 --queue 1 | tee ol-ten.txt
+          grep -q "xyz:CL at 2026-11-24 00:10:00 UTC, as of the last block before then (block 1,232,421,596, 00:09:59.909)" ol-ten.txt
+          if grep "The file ends" ol-ten.txt; then exit 1; fi
+          curl -sfL -o BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4 https://alphaquick.io/replay/sample/BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4
+          echo "1388d784fc33f0e0c7e952aad131ad69c1bd8127a7c57d0c02b266ba994499a1  BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4" | sha256sum -c -
+          python l2/book_at.py BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4 --at 12:00 --levels 3 | tee l2-noon.txt
+          grep -q "book at 2026-11-27 12:00:00 UTC, as of the last book update before then (00:09:59.845)" l2-noon.txt
+          grep -q "The file ends at 00:09:59.845 UTC, before 12:00:00: the book above is as of then, not 12:00" l2-noon.txt
+          python l2/book_at.py BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4 --at 00:05 --levels 3 | tee l2-five.txt
+          grep -q "book at 2026-11-27 00:05:00 UTC, as of the last book update before then (00:04:59.821)" l2-five.txt
+          if grep "The file ends" l2-five.txt; then exit 1; fi
       - name: positions.py and follow_account.py on xyz:CL (opt-in, 470 MB)
         if: github.event_name == 'workflow_dispatch' && inputs.large
         env:

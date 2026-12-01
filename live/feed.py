@@ -1,17 +1,42 @@
 """feed.py: stream one book from the AlphaQuick relay and keep it up to date.
 pip install -r live/requirements.txt, then: AQ_API_KEY=aqk_live_v1_… python live/feed.py"""
 import asyncio
+import ipaddress
 import json
 import os
 import random
 import time
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
-# Pick the instrument and channel here; AQ_FEED_URL overrides the whole address.
-URL = os.environ.get("AQ_FEED_URL", "wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100")
+
+def feed_url(url: str) -> str:
+    """The address, checked before anything is sent: the key goes to it in a header.
+
+    wss:// (encrypted) is required; ws:// only to this computer (localhost,
+    127.x.x.x, ::1), for a stand-in relay such as tests/mock_relay.mjs.
+    """
+    try:
+        parts = urlsplit(url)
+        scheme, host = parts.scheme, parts.hostname or ""
+    except ValueError:  # not an address
+        scheme, host = "", ""
+    try:
+        loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if (scheme == "wss" and host) or (scheme == "ws" and loopback):
+        return url
+    exit(f"AQ_FEED_URL ({scheme or '?'}://{host or '?'}): use wss://, since the API key is sent with the "
+         "connection; ws:// is allowed only to this computer (localhost, 127.0.0.1, ::1)")
+
+
+# Pick the instrument and channel here; AQ_FEED_URL overrides the whole address,
+# and the key is sent only to that address.
+URL = feed_url(os.environ.get("AQ_FEED_URL", "wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100"))
 KEY = os.environ.get("AQ_API_KEY") or exit("Set AQ_API_KEY to your API key (Settings -> API Keys on alphaquick.io).")
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 GIVE_UP_AFTER = 300  # seconds: a 401 or 403 lasting this long is final

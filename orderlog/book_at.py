@@ -4,8 +4,12 @@
 
 For a HIP-4 outcome market it names the market by its title and lists the
 queue of each of its two books at the best prices, as the orders were placed
-(see orderlog/hip4_book.py for more). Without FILE it uses the free sample of
-PURR/USDC (spot), 24 November 2026 (15 MB, downloaded once).
+(see orderlog/hip4_book.py for more). The book is that of the file's last
+block at or before --at, and that block's time is printed with it: in a file
+that ends early (a preview cut, such as Order-Log Replay's 15-minute xyz:CL
+sample) it can be well before --at, and the script then says where the file
+ends. Without FILE it uses the free sample of PURR/USDC (spot), 24 November
+2026 (15 MB, downloaded once).
 """
 
 import argparse
@@ -36,13 +40,17 @@ def main() -> None:
         raise SystemExit(f"{path.name} is not an order-log file")
     day = datetime.strptime(str(replay.meta.day), "%Y%m%d").date()
     moment = datetime.combine(day, time.fromisoformat(args.at), timezone.utc)
-    replay.run(until=aq.datetime_to_ticks(moment))  # carries on to the moment
+    until = aq.datetime_to_ticks(moment)
+    replay.run(until=until)  # carries on to the moment
     book = replay.book
+    # replay.at_end: the file has no block after the moment, so the book is the file's last.
+    observed = replay.block.datetime
+    ends_before = replay.at_end and replay.block.time < until
 
     # A HIP-4 file's META coin is HIP4:<id>; its OUTCOME record has the title.
     name = f"{replay.outcome.title} ({replay.meta.coin})" if replay.outcome else replay.meta.coin
-    print(f"{name} at {moment:%Y-%m-%d %H:%M:%S} UTC (block {replay.block.number:,}): "
-          f"{len(book):,} resting orders")
+    print(f"{name} at {moment:%Y-%m-%d %H:%M:%S} UTC, as of the last block before then "
+          f"(block {replay.block.number:,}, {observed:%H:%M:%S.%f}"[:-3] + f"): {len(book):,} resting orders")
     if book.outcome:
         yes, no = replay.outcome.sides if replay.outcome else ("Yes", "No")
         print(f"both books in {yes} prices: a level counts the orders of both")
@@ -74,6 +82,9 @@ def main() -> None:
     print("\naccounts with the most resting orders:")
     for user_id, count in busiest:
         print(f"  {count:>5}  {replay.address(user_id)}")
+    if ends_before:
+        print(f"\nThe file ends at {observed:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the book above is "
+              f"as of then, not {moment:%H:%M}, and the file does not show whether it changed after.")
 
 
 if __name__ == "__main__":

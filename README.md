@@ -154,8 +154,8 @@ first: `wss://` (encrypted), or `ws://` only to this computer (`localhost`,
 connect.
 A redirect does not carry the key to another address: the Node client follows
 none, and `websockets` leaves the key out from version 16.1, which
-`live/requirements.txt` asks for (run `pip install -r live/requirements.txt`
-again if yours is older). A connection that goes silent without a close (a
+`live/requirements.txt` asks for; `live/feed.py` stops before connecting with
+an earlier one (run `pip install -r live/requirements.txt` again). A connection that goes silent without a close (a
 network failure) is dropped and opened again: `websockets` notices with its
 own pings, and the Node client when it has heard nothing, not even the relay's
 15-second ping, for 45 seconds.

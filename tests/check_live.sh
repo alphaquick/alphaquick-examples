@@ -35,7 +35,8 @@ for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
 done
 
 # A redirect to another address must not carry the key there: the Node client
-# does not follow redirects, and websockets (from 16.1) leaves the key out.
+# does not follow redirects, and websockets (from 16.1) leaves the key out;
+# live/feed.py refuses to start with an earlier websockets.
 for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   node tests/mock_redirect.mjs > "$log" & mock=$!
   sleep 0.5

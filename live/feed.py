@@ -5,12 +5,20 @@ import ipaddress
 import json
 import os
 import random
+import re
 import time
 from decimal import Decimal
+from importlib.metadata import version
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
+
+# The key goes in a header, and websockets before 16.1 repeated every header to
+# the address a redirect named. Stop before connecting with such a version.
+if tuple(map(int, re.match(r"(\d+)\.(\d+)", version("websockets")).groups())) < (16, 1):
+    exit("feed: websockets 16.1 or later is needed (pip install -r live/requirements.txt): earlier versions "
+         "send the API key on to the address a redirect names")
 
 
 def feed_url(url: str) -> str:
@@ -59,8 +67,7 @@ async def main():
             # max_size=None: a full-book snapshot can be larger than the 1 MiB default.
             # websockets pings the relay every 20 s and drops a connection that
             # stops answering, so a connection lost without a close is noticed.
-            # From 16.1 it also leaves the key out when a redirect leads to
-            # another host (live/requirements.txt asks for that version).
+            # On a redirect to another host it leaves the key out (from 16.1).
             async with connect(URL, additional_headers=HEADERS, max_size=None) as ws:
                 async for raw in ws:
                     msg = json.loads(raw)

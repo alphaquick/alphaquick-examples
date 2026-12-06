@@ -46,6 +46,7 @@ cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 | [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (of both books in a HIP-4 market), which accounts rest the most orders. It prints the file's last block before the moment, and says where the file ends when that is before the moment (a preview cut) |
 | [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market each side ("Yes", "No") has its own book and queue: it lists both at the best bid and follows the order in its own book |
 | [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance) |
+| [`orderlog/wallet_day.py`](orderlog/wallet_day.py) | One account's day in a perpetual market after trading fees, with its own fee rates from the day's wallet file: fees, PnL before and after them, drawdown, round trips (win rate, holding time, profit factor), maker share and the day by hour; `--csv` writes every fill with its fee |
 | [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day. It prints the time of the file's last block before the moment, and labels the PnL "through" the file's last block: a file that ends early (a preview cut) says so |
 | [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day (in a HIP-4 market, each order at its own book's price) |
 | [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are canceled or filled |
@@ -58,7 +59,8 @@ HIP-3 perpetual with the 00:00 positions of 2,166 accounts (470 MB, so the
 first run of `positions` or `follow_account` downloads for a while; each then
 takes about a minute), for `positions` and `follow_account`; the HIP-4 market "2026/2027 UEFA Champions
 League winner — Arsenal", both books (1 MB), for `hip4_book` and
-`hip4_outcome`.
+`hip4_outcome`; xyz:CL with the day's wallet file, cut to the accounts of the
+samples (7.4 MB), for `wallet_day`.
 
 Some output, from `python orderlog/hip4_book.py`:
 

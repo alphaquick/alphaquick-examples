@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       large:
-        description: "Also run positions.py and follow_account.py on the 470 MB xyz:CL sample"
+        description: "Also run positions.py, follow_account.py and wallet_day.py on the 470 MB xyz:CL sample"
         type: boolean
         default: false
 
@@ -79,6 +79,14 @@ jobs:
           # positions on a file that ends early (Order-Log Replay's 15-minute xyz:CL cut) says so
           curl -sfL -o clip.bin.lz4 https://alphaquick.io/orderlog/sample/xyz_CL_HLC_20261124_sample.bin.lz4
           echo "305cafed76787ba6965e44c163e1d99acc744dbca5288374468c4fb8c53e0d8f  clip.bin.lz4" | sha256sum -c -
+          # wallet_day: the busiest account of the clip, its fees from the free wallet file
+          python orderlog/wallet_day.py clip.bin.lz4 --csv fills.csv | tee wallet.txt
+          grep -q "0xce975678a14f17a15c946b95704744cd7c677e78 on xyz:CL, 2026-11-24" wallet.txt
+          grep -q "fees: its own rates (wallet file), 0.288 bps taker / -0.06 bps maker (HIP-3 x0.2)" wallet.txt
+          grep -q "fills 39 (0 maker, 0%)" wallet.txt
+          grep -q "day PnL before fees +274.58, after fees +271.92" wallet.txt
+          grep -q "the file ends at 00:14:59 UTC" wallet.txt
+          test "$(wc -l < fills.csv)" -eq 40
           python orderlog/positions.py clip.bin.lz4 --at 12:00 --top 1 | tee positions.txt
           grep -q "as of the file's last block before then (00:14:59.884)" positions.txt
           grep -q "PnL through 00:14:59 UTC" positions.txt
@@ -98,13 +106,14 @@ jobs:
           python l2/book_at.py BTCUSDT_BINANCE_USDM_20261127_sample.bin.lz4 --at 00:05 --levels 3 | tee l2-five.txt
           grep -q "book at 2026-11-27 00:05:00 UTC, as of the last book update before then (00:04:59.821)" l2-five.txt
           if grep "The file ends" l2-five.txt; then exit 1; fi
-      - name: positions.py and follow_account.py on xyz:CL (opt-in, 470 MB)
+      - name: positions.py, follow_account.py and wallet_day.py on xyz:CL (opt-in, 470 MB)
         if: github.event_name == 'workflow_dispatch' && inputs.large
         env:
           ALPHAQUICK_CACHE: samples-large
         run: |
           python orderlog/positions.py --top 5
           python orderlog/follow_account.py --fills 5
+          python orderlog/wallet_day.py
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

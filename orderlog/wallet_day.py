@@ -1,0 +1,221 @@
+"""One account's day in a perpetual market, after trading fees: its PnL, drawdown, round trips and how it traded.
+
+    python orderlog/wallet_day.py [FILE] [--wallets WALLETS_FILE] [--account 0x...]
+                                  [--hip3-multiplier 0.2] [--no-referral] [--csv fills.csv]
+
+The order log gives every fill of the account and its position at 00:00; the
+day's wallet file (WALLETS_HLC_<day>.jsonl.lz4) gives its own fee rates and
+whether it was referred. With both, the day is worked out as Hyperliquid
+booked it: each fill's fee is its notional times the account's taker or maker
+rate (4% less for a referred account; times the market's multiplier on a
+HIP-3 market), and the PnL after fees is marked at each fill's price. Funding
+and builder fees are not in the files and are left out. Order-Log Replay
+(alphaquick.io/orderlog) shows the same figures in its Wallet statistics
+window.
+
+Without FILE it uses the free sample of xyz:CL (a HIP-3 oil contract, in
+growth mode: fee multiplier 0.2), 24 November 2026 (470 MB, downloaded once),
+and the free wallet file of that day (7.4 MB), cut to the accounts of the
+day's samples. Without --account it follows the account with the most fills.
+"""
+
+import argparse
+import csv
+import statistics
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import alphaquick as aq
+from alphaquick import fees, orderlog as ol, samples, wallets
+
+S = aq.SCALE
+
+
+def usd(value) -> str:
+    return "-" if value is None else f"{value:+,.2f}"
+
+
+def held(seconds: float) -> str:
+    seconds = int(seconds)
+    return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+
+
+def busiest_account(path: Path) -> str:
+    """The address with the most fills (book trades, not system prints)."""
+    fills, accounts = Counter(), {}
+    for record in ol.read_orderlog(path):
+        if isinstance(record, ol.User):
+            accounts[record.user_id] = record.address
+        elif isinstance(record, ol.Trade) and not record.is_system_print:
+            fills[record.maker_user_id] += 1
+            fills[record.taker_user_id] += 1
+    user_id, _ = fills.most_common(1)[0]
+    return accounts[user_id]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="One account's day in a perpetual market, after trading fees.")
+    parser.add_argument("file", nargs="?", help="a perpetual order-log file, PERPS/ or HIP3/ (default: a free sample)")
+    parser.add_argument("--wallets", help="the day's WALLETS_HLC_<day>.jsonl.lz4 (default: the free one of 24 Nov 2026)")
+    parser.add_argument("--account", help="the address to follow (default: the account with the most fills)")
+    parser.add_argument("--hip3-multiplier", type=float,
+                        help="a HIP-3 market's fee multiplier: 0.2 in growth mode, 2 otherwise (default 0.2 for a HIP-3 file)")
+    parser.add_argument("--no-referral", action="store_true", help="count the full rate for a referred account")
+    parser.add_argument("--csv", help="write every fill, with its fee and the PnL after it, to this file")
+    args = parser.parse_args()
+    path = Path(args.file) if args.file else samples.fetch("orderlog-xyz-cl", quiet=False)
+    wallet_path = Path(args.wallets) if args.wallets else samples.fetch("orderlog-wallets", quiet=False)
+
+    replay = ol.Replay(path)
+    replay.run(until=0)  # META, the book and the positions at 00:00
+    if replay.meta is None:
+        raise SystemExit(f"{path.name} is not an order-log file")
+    if not replay.tracks_positions:
+        raise SystemExit(f"{path.name} is a spot or HIP-4 market: positions and their PnL are kept for perpetual files (PERPS/, HIP3/)")
+    coin, day = replay.meta.coin, str(replay.meta.day)
+    hip3 = ":" in coin
+    header = wallets.meta(wallet_path)
+    if str(header["date"]) != day:
+        raise SystemExit(f"{wallet_path.name} is of {header['date']}, the order log of {day}: use the wallet file of the same day")
+    address = (args.account or busiest_account(path)).lower()
+
+    # The account's line of the wallet file: its rates and referrer.
+    wallet = next((w for w in wallets.read(wallet_path) if w["a"].lower() == address), None)
+    multiplier = args.hip3_multiplier if args.hip3_multiplier is not None else (fees.HIP3_GROWTH_MULTIPLIER if hip3 else None)
+    model = fees.FeeModel.of(wallet, hip3_multiplier=multiplier, referral=not args.no_referral)
+    source = "its own rates (wallet file)" if model.source == "wallet" else (
+        "base rates (no rates of its own in the wallet file)" if wallet else "base rates (not in the wallet file)")
+
+    start_mid = replay.book.mid()
+    user_id = next((u for u, a in replay.accounts.items() if a == address), None)
+    start = replay.position(user_id) if user_id is not None else None
+    start_size = start.size if start else 0
+    start_unrealized = start.start_unrealized(start_mid) / S if start and start_mid else 0.0
+    midnight = datetime.strptime(day, "%Y%m%d").replace(tzinfo=timezone.utc)
+
+    fills = []  # one dict per fill
+    size, realized, fee_total = start_size, 0.0, 0.0
+    last_price = None
+    for record in replay:
+        if not isinstance(record, ol.Trade):
+            continue
+        if not record.is_system_print:
+            last_price = record.price
+        if user_id is None:
+            user_id = next((u for u, a in replay.accounts.items() if a == address), None)
+        if user_id not in (record.maker_user_id, record.taker_user_id):
+            continue
+        p = replay.position(user_id)
+        maker = record.maker_user_id == user_id
+        notional = record.price / S * record.size / S
+        fee = 0.0 if record.is_system_print else model.fee(notional, maker)
+        fee_total += fee
+        fill_realized = p.realized / S - realized
+        realized = p.realized / S
+        unrealized = p.unrealized(record.price)
+        day_pnl = None if unrealized is None else realized + unrealized / S - start_unrealized
+        fills.append({
+            "time": replay.datetime, "side": "buy" if p.size > size else "sell", "size": record.size / S,
+            "price": record.price / S, "as": "system" if record.is_system_print else "maker" if maker else "taker",
+            "position_before": size / S, "position_after": p.size / S, "closed_pnl": fill_realized,
+            "fee": fee, "day_pnl_after_fees": None if day_pnl is None else day_pnl - fee_total,
+        })
+        size = p.size
+    end = replay.datetime
+    if user_id is None:
+        raise SystemExit(f"{address} is not in {path.name}: it held no position at 00:00 and traded nothing")
+    p = replay.position(user_id)
+
+    print(f"{address} on {coin}, {midnight:%Y-%m-%d}")
+    if wallet:
+        tags = [t for t, on in (("sub-account", wallet.get("master")), ("vault", wallet.get("vault")),
+                                ("referred", wallet.get("referrer"))) if on]
+        print(f"  wallet file: {', '.join(tags) or 'a plain account'}; collateral at 00:00 {wallet.get('perp', {})}")
+    print(f"  fees: {source}, {model.rate(False) * 1e4:.4g} bps taker / {model.rate(True) * 1e4:.4g} bps maker"
+          + (f" (referral -4%)" if model.referral else "") + (f" (HIP-3 x{model.multiplier:g})" if multiplier else ""))
+    print(f"  at 00:00: {'flat' if not start_size else f'{start_size / S:+,} at {start.entry_price / S:g}'}")
+
+    # The day in money: marked at the last trade of the file.
+    mark = last_price
+    day_gross = None
+    if p.entry_known and mark is not None:
+        day_gross = realized + p.unrealized(mark) / S - start_unrealized
+    maker_fills = sum(f["as"] == "maker" for f in fills)
+    volume = sum(f["size"] for f in fills)
+    notional = sum(f["size"] * f["price"] for f in fills)
+    print(f"\n  fills {len(fills):,} ({maker_fills:,} maker, {maker_fills / max(len(fills), 1):.0%}), "
+          f"volume {volume:,.4g} ({notional:,.0f} USDC)")
+    print(f"  realized (closed PnL) {usd(realized)}, fees {usd(-fee_total)}")
+    print(f"  day PnL before fees {usd(day_gross)}, after fees {usd(None if day_gross is None else day_gross - fee_total)}"
+          f" (the end position {p.size / S:+,} marked at the last trade, {mark / S if mark else '-'})")
+
+    if end < midnight + timedelta(hours=23, minutes=59):
+        print(f"  the file ends at {end:%H:%M:%S} UTC: every figure is up to then")
+
+    # Drawdown of the PnL after fees, along the fills and to the last trade.
+    path_pnl = [(midnight, 0.0)] + [(f["time"], f["day_pnl_after_fees"]) for f in fills if f["day_pnl_after_fees"] is not None]
+    if day_gross is not None:
+        path_pnl.append((end, day_gross - fee_total))
+    peak, peak_at, worst = float("-inf"), midnight, (0.0, None, None)
+    for when, value in path_pnl:
+        if value > peak:
+            peak, peak_at = value, when
+        if peak - value > worst[0]:
+            worst = (peak - value, peak_at, when)
+    if worst[1] is not None:
+        print(f"  max drawdown {usd(-worst[0])}, from {worst[1]:%H:%M:%S} to {worst[2]:%H:%M:%S} UTC")
+
+    # Round trips: from flat to flat; a flip closes one and opens the next.
+    trips, current = [], None
+    for f in fills:
+        before, after = f["position_before"], f["position_after"]
+        flips = before and after and (before > 0) != (after > 0)
+        if not before and after:
+            current = {"open": f["time"], "pnl": 0.0, "fees": f["fee"], "fills": 1}
+            continue
+        if current is None:
+            continue  # the position carried in from 00:00: its opening is not in the file
+        current["fills"] += 1
+        current["pnl"] += f["closed_pnl"]
+        share = abs(before) / abs(after - before) if flips else 1.0
+        current["fees"] += f["fee"] * (share if (not after or flips) else 1.0)
+        if not after or flips:
+            current["close"] = f["time"]
+            trips.append(current)
+            current = {"open": f["time"], "pnl": 0.0, "fees": f["fee"] * (1 - share), "fills": 1} if flips else None
+    if trips:
+        nets = [t["pnl"] - t["fees"] for t in trips]
+        holds = [(t["close"] - t["open"]).total_seconds() for t in trips]
+        wins, losses = [n for n in nets if n > 0], [n for n in nets if n < 0]
+        hours = max((end - midnight).total_seconds(), 1) / 3600
+        print(f"\n  round trips {len(trips):,} ({len(trips) / hours:.2f} an hour), won {len(wins) / len(trips):.0%}"
+              f"; average win {usd(statistics.fmean(wins)) if wins else '-'}, loss {usd(statistics.fmean(losses)) if losses else '-'}"
+              + (f", profit factor {sum(wins) / -sum(losses):.2f}" if losses else ""))
+        print(f"  held {held(statistics.fmean(holds))} on average, median {held(statistics.median(holds))}, "
+              f"longest {held(max(holds))}; best {usd(max(nets))}, worst {usd(min(nets))}")
+    else:
+        print("\n  no round trip from flat to flat today")
+
+    # The day by hour: PnL after fees (change over the hour) and fills.
+    print("\n  hour   PnL after fees   fills")
+    by_hour, before = {}, 0.0
+    for when, value in path_pnl[1:]:
+        by_hour[when.hour] = value
+    for hour in range(24):
+        value = by_hour.get(hour, before)
+        count = sum(f["time"].hour == hour for f in fills)
+        if count or value != before:
+            print(f"  {hour:02}:00  {usd(value - before):>14}  {count:>6,}")
+        before = value
+
+    if args.csv:
+        with open(args.csv, "w", newline="") as out:
+            writer = csv.DictWriter(out, fieldnames=list(fills[0]) if fills else ["time"])
+            writer.writeheader()
+            writer.writerows(fills)
+        print(f"\n  {len(fills):,} fills written to {args.csv}")
+
+
+if __name__ == "__main__":
+    main()

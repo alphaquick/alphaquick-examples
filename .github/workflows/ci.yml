@@ -63,6 +63,7 @@ jobs:
           python tests/check_bars_fixtures.py
           # a made-up HIP-4 market: the hour's mid is read at the end of the block, not mid-block
           python tests/check_hip4_fixture.py
+          python tests/check_wallet_day.py
           # bars on a best-bid-and-offer day: every second, no trade
           L2=samples-cache/samples/l2-depth-trades
           alphaquick samples fetch l2-btc-hyperliquid-bbo

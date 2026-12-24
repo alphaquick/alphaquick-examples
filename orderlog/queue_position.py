@@ -3,10 +3,11 @@
     python orderlog/queue_position.py [FILE] [--at 12:00] [--oid OID]
 
 Without --oid it picks the order at the back of the best bid's queue at --at.
-In a HIP-4 outcome market each side ("Yes" and "No") has its own book and its
-own queue at every price: the best bid of the combined display can hold orders
-of either book, and the order is followed in its own book's queue, with only
-that book's orders ahead of it.
+In a HIP-4 outcome market each side ("Yes" and "No") has its own book, and at
+one price (in Yes terms) both books share the queue: the exchange puts the
+orders placed as sells ahead of the orders placed as buys, each group by
+arrival. A buy of Yes at the best bid has every sell of No at that price ahead
+of it, however late those came.
 Without FILE it uses the free sample of PURR/USDC (spot), 24 November 2026 (15 MB).
 """
 
@@ -40,15 +41,15 @@ def main() -> None:
         best = book.best_bid()
         if best is None:
             raise SystemExit(f"no bids rest at {args.at}: pick another time, or an order with --oid")
-        # One queue per side book in an outcome market: list both, follow a non-empty one.
-        queues = [(False, book.queue(ol.BID, best))] + ([(True, book.queue(ol.BID, best, second_side=True))] if outcome else [])
-        if outcome:
-            for second, queue in queues:
-                print(f"best bid {best / aq.SCALE:g}, {names[1] if second else names[0]} book: "
-                      f"{', '.join(f'{o.size / aq.SCALE:g}' for o in queue) or 'no orders'} (front of the queue first)")
-        queue = next((q for _, q in queues if q), None)
-        if queue is None:
+        queue = [o for o in book.queue(ol.BID, best) if o.size > 0]  # both books in an outcome market
+        if not queue:
             raise SystemExit(f"no order rests at the best bid at {args.at}: pick another time, or an order with --oid")
+        if outcome:
+            def placed(o):
+                second, side, _ = ol.as_placed(o.side, o.price, o.flags)
+                return f"{o.size / aq.SCALE:g} {'buy' if side == ol.BID else 'sell'} {names[1] if second else names[0]}"
+            print(f"best bid {best / aq.SCALE:g}: {', '.join(placed(o) for o in queue)} "
+                  "(front of the queue first: the orders placed as sells, then those placed as buys)")
         oid = queue[-1].oid
     else:
         oid = args.oid
@@ -59,7 +60,7 @@ def main() -> None:
         # As placed: a buy of the second side at q is kept as an ask at 1 - q of the first.
         second, side, price = ol.as_placed(order.side, order.price, order.flags)
         print(f"order {oid}: {'buy' if side == ol.BID else 'sell'} {order.size / aq.SCALE:g} "
-              f"{names[1] if second else names[0]} at {price / aq.SCALE:g} (its own book's queue), "
+              f"{names[1] if second else names[0]} at {price / aq.SCALE:g}, "
               f"account {replay.address(order.user_id)}")
     else:
         side = "bid" if order.side == ol.BID else "ask"

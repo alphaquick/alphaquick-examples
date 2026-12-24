@@ -3,7 +3,8 @@
     python orderlog/book_at.py [FILE] [--at 12:00] [--levels 10] [--queue 5]
 
 For a HIP-4 outcome market it names the market by its title and lists the
-queue of each of its two books at the best prices, as the orders were placed
+queue at the best prices, where both books rest together and the orders
+placed as sells are ahead of those placed as buys, each order as it was placed
 (see orderlog/hip4_book.py for more). The book is that of the file's last
 block at or before --at, and that block's time is printed with it: in a file
 that ends early (a preview cut, such as Order-Log Replay's 15-minute xyz:CL
@@ -64,19 +65,16 @@ def main() -> None:
     for side, best in ((ol.BID, book.best_bid()), (ol.ASK, book.best_ask())):
         if best is None:
             continue
-        # In a HIP-4 file each book has its own queue at a price: an order of
-        # one book is never ahead of an order of the other.
-        for second in ((False, True) if book.outcome else (False,)):
-            queue = [o for o in book.queue(side, best, second_side=second) if o.size > 0]
-            label = f"the best {'bid' if side == ol.BID else 'ask'} {px(best)}"
+        # In a HIP-4 file both books share the queue at a price, the orders
+        # placed as sells ahead of the orders placed as buys.
+        queue = [o for o in book.queue(side, best) if o.size > 0]
+        print(f"\nqueue at the best {'bid' if side == ol.BID else 'ask'} {px(best)}: {len(queue)} orders, front first")
+        for place, order in enumerate(queue[: args.queue], 1):
+            placed = ""
             if book.outcome:
-                if not queue:
-                    continue
-                _, placed, price = ol.as_placed(side, best, ol.ORDER_SECOND_SIDE if second else 0)
-                label = f"{label}, {'buy' if placed == ol.BID else 'sell'} {(no if second else yes)} at {px(price)}"
-            print(f"\nqueue at {label}: {len(queue)} orders, front first")
-            for place, order in enumerate(queue[: args.queue], 1):
-                print(f"  {place:>2}. {order.size / aq.SCALE:>12,.3f}  {replay.address(order.user_id)}  oid {order.oid}")
+                second, as_side, price = ol.as_placed(order.side, order.price, order.flags)
+                placed = f"  {'buy' if as_side == ol.BID else 'sell'} {no if second else yes} at {px(price)}"
+            print(f"  {place:>2}. {order.size / aq.SCALE:>12,.3f}{placed}  {replay.address(order.user_id)}  oid {order.oid}")
 
     busiest = Counter(order.user_id for order in book.orders.values()).most_common(3)
     print("\naccounts with the most resting orders:")

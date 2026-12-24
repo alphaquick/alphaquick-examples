@@ -13,7 +13,9 @@ book. This script shows
     No-book orders at each price and the No price beside it,
   * the chance the market gives Yes (the mid) and each book's best prices,
     as placed,
-  * the queue of each book at the best prices, as placed ("buy No at 0.86888"),
+  * the queue at the best prices, both books in the exchange's order (the
+    orders placed as sells ahead of those placed as buys), each order as
+    placed ("sell No at 0.86824"),
   * the day's trades by kind, system prints apart, with each side's notional,
   * the chance hour by hour, sampled at the end of each hour by the block clock.
 
@@ -41,7 +43,7 @@ def main() -> None:
     parser.add_argument("file", nargs="?", help="a HIP-4 order-log file with both books (default: a free sample)")
     parser.add_argument("--at", default="12:00", help="the moment of the book, UTC HH:MM[:SS] (default 12:00)")
     parser.add_argument("--levels", type=int, default=8)
-    parser.add_argument("--queue", type=int, default=3, help="orders to list in each book's queue at the best prices")
+    parser.add_argument("--queue", type=int, default=3, help="orders to list in the queue at each best price")
     args = parser.parse_args()
     path = Path(args.file) if args.file else samples.fetch("orderlog-hip4", quiet=False)
 
@@ -111,7 +113,7 @@ def main() -> None:
     bids, asks = book.depth(ol.BID, args.levels), book.depth(ol.ASK, args.levels)
 
     def counts(side, price):
-        first = sum(1 for o in book.queue(side, price) if o.size > 0)
+        first = sum(1 for o in book.queue(side, price, second_side=False) if o.size > 0)
         second = sum(1 for o in book.queue(side, price, second_side=True) if o.size > 0)
         return first, second
 
@@ -146,19 +148,19 @@ def main() -> None:
         print(f"  {name} book: best buy {'-' if best_buy is None else share(best_buy)}, "
               f"best sell {'-' if best_sell is None else share(best_sell)}")
 
-    # Each book's queue at the best prices, as the orders were placed.
+    # The queue at the best prices: both books share it, and the exchange puts
+    # the orders placed as sells ahead of the orders placed as buys.
     for side, best in ((ol.BID, bid), (ol.ASK, ask)):
         if best is None:
             continue
-        for second, name in ((False, yes), (True, no)):
-            queue = [o for o in book.queue(side, best, second_side=second) if o.size > 0]
-            if not queue:
-                continue
-            _, placed_side, placed_price = ol.as_placed(side, best, ol.ORDER_SECOND_SIDE if second else 0)
+        queue = [o for o in book.queue(side, best) if o.size > 0]
+        print(f"\nqueue at the {yes} {'bid' if side == ol.BID else 'ask'} {share(best)} ({len(queue)} orders), "
+              f"front first, as placed:")
+        for place, order in enumerate(queue[: args.queue], 1):
+            second, placed_side, placed_price = ol.as_placed(order.side, order.price, order.flags)
             verb = "buy" if placed_side == ol.BID else "sell"
-            print(f"\nqueue to {verb} {name} at {share(placed_price)} ({len(queue)} orders), front first:")
-            for place, order in enumerate(queue[: args.queue], 1):
-                print(f"  {place:>2}. {order.size / aq.SCALE:>10,.0f}  {at.address(order.user_id)}  oid {order.oid}")
+            print(f"  {place:>2}. {order.size / aq.SCALE:>10,.0f}  {verb} {no if second else yes} at {share(placed_price):<8}"
+                  f"  {at.address(order.user_id)}  oid {order.oid}")
 
     # The day's trades.
     what = {"first_book": f"{yes} changed hands", "second_book": f"{no} changed hands",

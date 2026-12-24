@@ -71,10 +71,9 @@ jobs:
           grep -q "86,400 bars of 1s, 0 trades (0 in the bars), 10 gaps in the feed" bbo.txt
           grep -q "total volume 0.0000" bbo.txt
           python tests/check_bars.py bbo.parquet $L2/BTC_HYPERLIQUID_BBO_20261127.bin.lz4
-          # HIP-4: each side's own queue at the best bid; 00:41 has only No orders there
+          # HIP-4: both books share the queue at the best bid; 00:41 has only No orders there
           python orderlog/queue_position.py $OL/HIP4/2026-2027-UEFA-Champions-League-winner-Arsenal_id1481_HLC_20261124.bin.lz4 --at 00:41 | tee queue.txt
-          grep -q "best bid 0.13175, Yes book: no orders" queue.txt
-          grep -q "best bid 0.13175, No book: 50, 48, 14" queue.txt
+          grep -q "best bid 0.13175: 50 sell No, 48 sell No, 14 sell No (front of the queue first" queue.txt
           grep -q "sell 14 No at 0.86825" queue.txt
           grep -q "filled 14 at 0.86825" queue.txt
           # positions on a file that ends early (Order-Log Replay's 15-minute xyz:CL cut) says so

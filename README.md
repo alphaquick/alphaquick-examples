@@ -43,14 +43,14 @@ cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
 
 | Script | What it shows |
 |---|---|
-| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (of both books in a HIP-4 market), which accounts rest the most orders. It prints the file's last block before the moment, and says where the file ends when that is before the moment (a preview cut) |
-| [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market each side ("Yes", "No") has its own book and queue: it lists both at the best bid and follows the order in its own book |
+| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (in a HIP-4 market both books share them, sells placed ahead of buys), which accounts rest the most orders. It prints the file's last block before the moment, and says where the file ends when that is before the moment (a preview cut) |
+| [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market both sides' books ("Yes", "No") share the queue at a price, the orders placed as sells ahead of those placed as buys: it lists the queue at the best bid as placed and follows the order in it |
 | [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance) |
 | [`orderlog/wallet_day.py`](orderlog/wallet_day.py) | One account's day in a perpetual market after trading fees, with its own fee rates from the day's wallet file: fees, PnL before and after them, drawdown (at the account's fills), round trips (win rate, holding time, profit factor; a position held at 00:00 counts in none), maker share and the day by hour; `--csv` writes every fill with its fee |
 | [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day. It prints the time of the file's last block before the moment, and labels the PnL "through" the file's last block: a file that ends early (a preview cut) says so |
 | [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day (in a HIP-4 market, each order at its own book's price) |
 | [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are canceled or filled |
-| [`orderlog/hip4_book.py`](orderlog/hip4_book.py) | A HIP-4 prediction market: what it is (title, question, sides, deployer, settlement), both books as one ladder with each book's orders, the chance it gives, each book's queue at the best prices as placed, the day's trades by kind with system prints apart, and the chance at the end of each hour |
+| [`orderlog/hip4_book.py`](orderlog/hip4_book.py) | A HIP-4 prediction market: what it is (title, question, sides, deployer, settlement), both books as one ladder with each book's orders, the chance it gives, the queue at the best prices (both books, sells placed ahead of buys) as placed, the day's trades by kind with system prints apart, and the chance at the end of each hour |
 | [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the market's probability of "Yes" (the mid at the end of the block of the hour's last trade) and the mints and merges. [`tests/check_hip4_fixture.py`](tests/check_hip4_fixture.py) checks it on a small made-up market |
 
 Default samples, all of 24 November 2026: PURR/USDC spot (15 MB) for
@@ -84,9 +84,15 @@ chance of Yes: 13.11% (mid 0.13112, spread 0.00001); of No: 86.89%
   Yes book: best buy 0.13112, best sell 0.13113
   No book: best buy 0.86887, best sell 0.86888
 
-queue to sell No at 0.86888 (2 orders), front first:
-   1.        800  0x67d0e4d1957de64dbec2a815871bc36579615790  oid 615086964039
-   2.         86  0xddafd8c053d8b52e407428a85617b7fa67d08f9a  oid 615091361499
+queue at the Yes bid 0.13112 (5 orders), front first, as placed:
+   1.        800  sell No at 0.86888   0x67d0e4d1957de64dbec2a815871bc36579615790  oid 615086964039
+   2.         86  sell No at 0.86888   0xddafd8c053d8b52e407428a85617b7fa67d08f9a  oid 615091361499
+   3.        425  buy Yes at 0.13112   0xdddc276efab2c53f7e715d8c6dd547e207cda6a3  oid 615087277556
+
+queue at the Yes ask 0.13113 (10 orders), front first, as placed:
+   1.        171  sell Yes at 0.13113   0x689ee227e9a73fc97cdc6b41a020eb494fb82978  oid 615066434786
+   2.         86  sell Yes at 0.13113   0x813398db870917367f57a5005e41df886d926194  oid 615086823843
+   3.        113  sell Yes at 0.13113   0x3bf39e4677efb07a775437b5e4bd6acf12906858  oid 615086853650
 
 trades of the day: 1,748, tokens and notional in collateral
 kind          trades     tokens   Yes side    No side  what

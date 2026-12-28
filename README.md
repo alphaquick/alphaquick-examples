@@ -4,6 +4,28 @@ Ready-to-run scripts for [AlphaQuick](https://alphaquick.io) market data: the
 recorded L2 depth & trades and Hyperliquid order log files, and the live feed.
 Each script is short, commented and stands on its own.
 
+The files are historical market data, one instrument for one UTC day each:
+order book depth and trades, tick by tick, from Binance, Bybit, OKX, Deribit,
+Hyperliquid, Lighter, Aster, Upbit, Bithumb and the dYdX archive (L2), and
+the full Hyperliquid order log (L3), in which every order carries the account
+that placed it.
+
+| Folder | What it works on | Dataset pages |
+|---|---|---|
+| [`l2/`](#l2-depth--trades) | Any L2 file: an exchange's depth updates and trades, or its top of the book (BBO). The listed options of Deribit, Binance, Bybit and OKX, and Hyperliquid L2 History (converted from the recordings Hyperliquid publishes itself), are in the same format | [Binance](https://alphaquick.io/datasets/binance), [Bybit](https://alphaquick.io/datasets/bybit), [OKX](https://alphaquick.io/datasets/okx), [Deribit](https://alphaquick.io/datasets/deribit), [Hyperliquid](https://alphaquick.io/datasets/hyperliquid), [Lighter](https://alphaquick.io/datasets/lighter), [Aster](https://alphaquick.io/datasets/aster), [Upbit](https://alphaquick.io/datasets/upbit), [Bithumb](https://alphaquick.io/datasets/bithumb), [dYdX](https://alphaquick.io/datasets/dydx) |
+| [`orderlog/`](#hyperliquid-order-log) | Hyperliquid order-log files: every order and trade with its account, in perpetuals, HIP-3, spot and HIP-4 markets, and the day's wallet file | [Hyperliquid order log](https://alphaquick.io/datasets/hyperliquid-order-log) |
+| [`live/`](#live-feed) | The live Hyperliquid book from the AlphaQuick relay | [Hyperliquid Edge Feed](https://alphaquick.io/edge) |
+
+Every dataset, with the first and newest day of each feed:
+[alphaquick.io/datasets](https://alphaquick.io/datasets). Free with no
+account: the [free samples](https://docs.alphaquick.io/data/overview#free-samples),
+which the scripts download by themselves, and one file of the newest whole
+day of every feed, drawn anew each day
+([how it works](https://docs.alphaquick.io/data/overview#the-newest-day-free-every-day);
+the day's files are under `free_files_newest_day` in
+[coverage.json](https://alphaquick.io/datasets/coverage.json)). File formats,
+guides and the Data API: [docs.alphaquick.io](https://docs.alphaquick.io).
+
 Run with no arguments, a script downloads a free sample once and works on
 it, so you can try everything before you subscribe. Give it a file of your own
 to work on that instead.

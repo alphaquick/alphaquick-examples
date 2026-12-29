@@ -190,4 +190,7 @@ def day_of(replay: ol.Replay):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

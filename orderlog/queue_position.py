@@ -8,6 +8,13 @@ one price (in Yes terms) both books share the queue: the exchange puts the
 orders placed as sells ahead of the orders placed as buys, each group by
 arrival. A buy of Yes at the best bid has every sell of No at that price ahead
 of it, however late those came.
+
+The queue order is the order of the orders' open events. It is exact except
+among orders at one price placed within 400 ms of each other: there
+Hyperliquid's priority fees can put a later post-only order first, and the fee
+is not in the exchange's order or fill data. HIP-4 markets have no priority
+fees.
+
 Without FILE it uses the free sample of PURR/USDC (spot), 24 November 2026 (15 MB).
 """
 
@@ -32,7 +39,11 @@ def main() -> None:
     if replay.meta is None:
         raise SystemExit(f"{path.name} is not an order-log file")
     day = datetime.strptime(str(replay.meta.day), "%Y%m%d").date()
-    replay.run(until=aq.datetime_to_ticks(datetime.combine(day, time.fromisoformat(args.at), timezone.utc)))
+    try:
+        at = time.fromisoformat(args.at)
+    except ValueError:
+        raise SystemExit(f"--at {args.at}: not a UTC time of day such as 12:00 or 12:00:30") from None
+    replay.run(until=aq.datetime_to_ticks(datetime.combine(day, at, timezone.utc)))
     book = replay.book
 
     outcome = replay.meta.is_outcome  # a HIP-4 file: both side books in one
@@ -87,4 +98,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

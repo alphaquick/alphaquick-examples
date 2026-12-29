@@ -44,6 +44,9 @@ for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   sleep 0.5
   (timeout 4 env AQ_API_KEY=aqk_test AQ_FEED_URL=ws://localhost:18778/ws $client || true) > /dev/null 2>&1
   kill $mock 2>/dev/null || true; wait $mock 2>/dev/null || true
+  if ! grep -q 'redirect answered' "$log"; then
+    echo "FAIL: $client did not reach the stand-in, so the redirect was not tested:"; cat "$log"; exit 1
+  fi
   if grep -q 'KEY SENT' "$log"; then
     echo "FAIL: $client sent the key to the address a redirect named"; exit 1
   fi
@@ -82,7 +85,9 @@ fi
 echo "ok: node live/feed.mjs drops a connection that goes silent, and reconnects"
 
 # stream_failed: the relay cannot serve the stream and closes. The clients say
-# so and do not ask again for 30 s (the stand-in reports any earlier handshake).
+# they will ask again in 30 s or more, and do not ask again in the 5 s each is
+# watched here (the stand-in reports any earlier handshake). The whole 30 s is
+# not waited out.
 for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   MODE=stream_failed node tests/mock_relay.mjs > "$log" & mock=$!
   sleep 0.5
@@ -91,5 +96,5 @@ for client in "node live/feed.mjs" "$PYTHON -u live/feed.py"; do
   if grep -q 'ASKED AGAIN TOO SOON' "$log" || ! printf '%s\n' "$out" | grep -q 'cannot serve this stream now; asking again in 30 s'; then
     echo "FAIL: $client did not wait after stream_failed:"; printf '%s\n' "$out"; cat "$log"; exit 1
   fi
-  echo "ok: $client waits 30 s after stream_failed"
+  echo "ok: $client says it waits 30 s after stream_failed, and did not ask again in the 5 s watched"
 done

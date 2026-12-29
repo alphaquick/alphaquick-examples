@@ -10,10 +10,19 @@ account are known at every moment; unrealized PnL is at the book's mid (the
 files hold no mark price), all before fees and funding.
 
 The positions at --at are those of the file's last block at or before it, and
-that block's time is printed with them: in a file that ends early (a preview
-cut, such as Order-Log Replay's 15-minute xyz:CL sample) or a quiet market,
-it can be well before --at. The account's day PnL is likewise "through" the
-file's last block.
+that block's time is printed with them. A file holds the blocks in which
+something happened in its market, so in a quiet market that time can be well
+before --at. The account's day PnL is likewise "through" the file's last
+block: in a whole-day file nothing happened after it; a preview (such as
+Order-Log Replay's 15-minute xyz:CL sample) or a file cut short covers only
+the day up to there, and the script says when the file has no block after
+--at. The leverage and margin mode shown are those of the account's POSITION
+record, as they were at 00:00.
+
+A copy of a file downloaded before 29 November 2026 can have no POSITION
+records: a position is then known only from the account's first fill on,
+without its entry price, so the list holds only the accounts that have traded
+and their PnL is not known.
 
 Without --account it follows the largest position at --at. Without FILE it
 uses the free sample of xyz:CL (a HIP-3 oil contract), 24 November 2026, with
@@ -57,7 +66,10 @@ def main() -> None:
     seeded = sum(1 for p in replay.positions.values() if p.start_size)
     day = datetime.strptime(str(replay.meta.day), "%Y%m%d").date()
     midnight = datetime.combine(day, time(), timezone.utc)
-    moment = datetime.combine(day, time.fromisoformat(args.at), timezone.utc)
+    try:
+        moment = datetime.combine(day, time.fromisoformat(args.at), timezone.utc)
+    except ValueError:
+        raise SystemExit(f"--at {args.at}: not a UTC time of day such as 12:00 or 12:00:30") from None
     print(f"{replay.meta.coin}, {day}: {seeded:,} positions at 00:00 UTC, mid {price(start_mid)}"
           + ("" if seeded else " (no POSITION records: a file published before 29 November 2026?)"))
 
@@ -67,11 +79,16 @@ def main() -> None:
     mid = replay.book.mid()
     held = sorted((p for p in replay.positions.values() if p.size), key=lambda p: (-abs(p.size), p.user_id))
     longs = sum(p.size for p in held if p.size > 0)
+    shorts = -sum(p.size for p in held if p.size < 0)
+    # Every long has its short when all positions are known; without POSITION
+    # records only the accounts that have traded are.
+    balance = (f"{longs / aq.SCALE:,.2f} long against as much short" if longs == shorts else
+               f"{longs / aq.SCALE:,.2f} long and {shorts / aq.SCALE:,.2f} short among the accounts whose position is known")
     print(f"\nat {moment:%H:%M:%S} UTC, as of the file's last block before then ({observed:%H:%M:%S.%f}"[:-3] + "): "
-          f"{len(held):,} open positions, {longs / aq.SCALE:,.2f} long against as "
-          f"much short; mid {price(mid)}; fills checked against their start positions: "
+          f"{len(held):,} open positions, {balance}; mid {price(mid)}; fills checked against their start positions: "
           f"{'all agree' if replay.position_mismatches == 0 else f'{replay.position_mismatches:,} differ'}")
-    print(f"{'side':<6} {'size':>12} {'entry':>10} {'unrealized':>14} {'realized today':>15} {'leverage':>8}  account")
+    print(f"{'side':<6} {'size':>12} {'entry':>10} {'unrealized':>14} {'realized today':>15} {'leverage':>8}  account"
+          "   (leverage: as at 00:00)")
     for p in held[: args.top]:
         margin = {ol.MARGIN_CROSS: "cross", ol.MARGIN_ISOLATED: "isol."}.get(p.margin, "")
         leverage = f"{p.leverage}x {margin}" if p.leverage else margin
@@ -94,8 +111,10 @@ def main() -> None:
     replay = aq.Replay(path)
     replay.run(until=0)
     start = replay.position(user_id)
-    print(f"\n{address} through the day (every {args.every}, and at each of its first fills):")
-    if start is None or not start.start_size:
+    print(f"\n{address} through the day (every {args.every}, and at its first five fills):")
+    if not seeded:
+        print("  position at 00:00 not known (no POSITION records)")
+    elif start is None or not start.start_size:
         print("  no position at 00:00")
     else:
         print(f"  00:00:00  {'long' if start.size > 0 else 'short'} {abs(start.size) / aq.SCALE:,.2f} "
@@ -124,8 +143,9 @@ def main() -> None:
         print(f"  PnL through {end:%H:%M:%S} UTC (realized + unrealized then - unrealized at 00:00, before fees "
               f"and funding): {money(day_pnl)} over {p.fills:,} fills")
     if end < moment:
-        print(f"\nThe file ends at {end:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the positions above are "
-              f"as of then, not {moment:%H:%M}, and the PnL covers only the day up to then.")
+        print(f"\nThe file's last block is at {end:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the positions "
+              "above are as of then. In a whole-day file nothing happened in this market after it; a preview or a "
+              "file cut short covers only the day up to there.")
 
 
 def report(replay: ol.Replay, user_id: int, moment, last: bool = False) -> None:
@@ -150,4 +170,7 @@ def parse_every(text: str) -> timedelta:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

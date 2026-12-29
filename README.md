@@ -47,33 +47,36 @@ Python 3.10 or later. The scripts use the
 
 | Script | What it shows |
 |---|---|
-| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. A side left with no level (its last level removed) has no price until it has one again, and the bar no spread. Works on a file with quotes only (best bid and offer) or trades only. Bars of any length are counted from 1970-01-01 00:00 UTC, quotes and trades on the same grid, and the script stops if a trade is in no bar. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file, [`tests/check_bars_fixtures.py`](tests/check_bars_fixtures.py) on small made-up files |
-| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap. It prints the time of the last book update before the moment, and says where the file ends when that is before the moment (a preview cut) |
-| [`l2/continuity.py`](l2/continuity.py) | Where the recording started, broke and was rebuilt, from the file's `.continuity.jsonl`, and how long each gap left the book unknown |
+| [`l2/bars.py`](l2/bars.py) | One-second bars (or any length): best bid and ask, spread, volume by aggressor, VWAP and cumulative volume delta, saved as Parquet. A bar that ends inside a gap in the feed (from the break until the fresh book after it) has no bid, ask or spread, and a bar with no update keeps the previous quote only while the book is known; trades in a gap still count. A side left with no level (its last level removed) has no price until it has one again, and the bar no spread. Works on a file with quotes only (best bid and offer) or trades only. Bars of any length are counted from 1970-01-01 00:00 UTC, quotes and trades on the same grid, and the script stops if a trade is in no bar. A bar is named by its start and carries the quote in force at its end. [`tests/check_bars.py`](tests/check_bars.py) checks the output against the file, [`tests/check_bars_fixtures.py`](tests/check_bars_fixtures.py) on small made-up files |
+| [`l2/book_at.py`](l2/book_at.py) | The book at a moment of the day, with cumulative size and the spread in basis points; warns when the moment is inside a gap. It prints the time of the last book update before the moment, and says so when the file has no update after the moment: the book did not change again that day, or the file is a preview. A file of trades alone has no book, and the script says that |
+| [`l2/continuity.py`](l2/continuity.py) | Where the recording started, broke and was rebuilt, from the file's `.continuity.jsonl`, and how long each gap left the book unknown. It says when a file is from the earlier recorder (up to 25 November 2026), which did not mark lost data |
 
-The scripts say what a file holds from its venue code: depth and trades, or a
-best-bid-and-offer feed (`BINANCE_BBO_USDM`, `HYPERLIQUID_BBO`, …: one level
-per side and no trades). Default sample: Hyperliquid BTC, 27 November 2026,
+The scripts name a file's instrument and venue from its file name, and say
+when the venue code is a best-bid-and-offer feed (`BINANCE_BBO_USDM`,
+`HYPERLIQUID_BBO`, …: one level per side and no trades). Default sample: Hyperliquid BTC, 27 November 2026,
 the whole day (11 MB), with its continuity file. The other free L2 samples of
 that day: `l2-btc-hyperliquid-bbo`, `l2-btc-okx`, `l2-solusdt-binance`,
 `l2-solusdt-binance-bbo` (`alphaquick samples fetch NAME`, which also
 fetches each one's continuity file from alphaquick 0.3.1 on). For a file you
 downloaded yourself, put its `.continuity.jsonl` next to it, or the scripts
 cannot tell where the feed had gaps (`l2/bars.py` and `l2/book_at.py` say so).
+Not every file has one: AlphaQuick's own recordings before 31 July 2026 have
+none, and neither has a file of trades alone (the HIP-3 and spot files of
+Hyperliquid L2 History, for example).
 
 ## Hyperliquid order log
 
 | Script | What it shows |
 |---|---|
-| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (in a HIP-4 market both books share them, sells placed ahead of buys), which accounts rest the most orders. It prints the file's last block before the moment, and says where the file ends when that is before the moment (a preview cut) |
-| [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market both sides' books ("Yes", "No") share the queue at a price, the orders placed as sells ahead of those placed as buys: it lists the queue at the best bid as placed and follows the order in it |
-| [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance) |
-| [`orderlog/wallet_day.py`](orderlog/wallet_day.py) | One account's day in a perpetual market after trading fees, with its own fee rates from the day's wallet file: fees, PnL before and after them, drawdown (at the account's fills), round trips (win rate, holding time, profit factor; a position held at 00:00 counts in none), maker share and the day by hour; `--csv` writes every fill with its fee |
-| [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day. It prints the time of the file's last block before the moment, and labels the PnL "through" the file's last block: a file that ends early (a preview cut) says so |
-| [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of the day (in a HIP-4 market, each order at its own book's price) |
-| [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are canceled or filled |
+| [`orderlog/book_at.py`](orderlog/book_at.py) | The order-level book at a moment: each level's order count, who is at the front of the best queues (in a HIP-4 market both books share them, sells placed ahead of buys), which accounts rest the most orders. It prints the file's last block before the moment, and says so when the file has no block after the moment: nothing happened in the market after it, or the file is a preview. Queue order is exact except among orders at one price placed within 400 ms of each other, where Hyperliquid's priority fees can put a later post-only order first |
+| [`orderlog/queue_position.py`](orderlog/queue_position.py) | One order's place in its queue, step by step, until it is filled or canceled. In a HIP-4 market both sides' books ("Yes", "No") share the queue at a price, the orders placed as sells ahead of those placed as buys: it lists the queue at the best bid as placed and follows the order in it. The same 400 ms note applies |
+| [`orderlog/follow_account.py`](orderlog/follow_account.py) | One account through the day, from its position at 00:00: its order events, its fills as maker and taker, its position, entry price and realized PnL after each fill (in a spot file, its token balance before each fill, which is what the file holds) |
+| [`orderlog/wallet_day.py`](orderlog/wallet_day.py) | One account's day in a perpetual market after trading fees. The files hold no fee: it is worked out by Hyperliquid's rule from the account's own rates in the day's wallet file, with the referral discount and a HIP-3 market's multiplier taken as the script says. It shows the fees, PnL before and after them, drawdown (at the account's fills), round trips (win rate, holding time, profit factor; a position held at 00:00 counts in none), maker share and the day by hour; `--csv` writes every fill with its fee |
+| [`orderlog/positions.py`](orderlog/positions.py) | A perpetual market's largest positions at a moment, with entry, unrealized and realized PnL, and one account's position through the day. It prints the time of the file's last block before the moment, and labels the PnL "through" the file's last block; it says so when the file has no block after the moment. The leverage shown is the one at 00:00 |
+| [`orderlog/maker_taker.py`](orderlog/maker_taker.py) | The notional each account traded as maker and as taker, and its share of all the sides of the day's trades, a trade counting once for its maker and once for its taker (in a HIP-4 market, each order at its own book's price). It marks Hyperliquid's own accounts, such as Hyperliquidity on spot books |
+| [`orderlog/order_lifetimes.py`](orderlog/order_lifetimes.py) | How long orders rest before they are filled or removed in any other way (a cancel, the old order of a modify, a removal by the exchange). Orders that crossed the book when they arrived and never rested are counted apart |
 | [`orderlog/hip4_book.py`](orderlog/hip4_book.py) | A HIP-4 prediction market: what it is (title, question, sides, deployer, settlement), both books as one ladder with each book's orders, the chance it gives, the queue at the best prices (both books, sells placed ahead of buys) as placed, the day's trades by kind with system prints apart, and the chance at the end of each hour |
-| [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the market's probability of "Yes" (the mid at the end of the block of the hour's last trade) and the mints and merges. [`tests/check_hip4_fixture.py`](tests/check_hip4_fixture.py) checks it on a small made-up market |
+| [`orderlog/hip4_outcome.py`](orderlog/hip4_outcome.py) | A HIP-4 prediction market hour by hour: the mid, read as the market's probability of "Yes", with the bid and the ask beside it (at the end of the block of the hour's last trade), and the mints and merges. An hour without a trade has no row. [`tests/check_hip4_fixture.py`](tests/check_hip4_fixture.py) checks it on a small made-up market |
 
 Default samples, all of 24 November 2026: PURR/USDC spot (15 MB) for
 `book_at`, `queue_position`, `maker_taker` and `order_lifetimes`; xyz:CL, a
@@ -130,7 +133,9 @@ the chance of Yes at the end of each hour (UTC, by the block clock):
   …
 16:00   13.11%   0.13111   0.13113
 17:00   13.82%   0.13816   0.13817
+  …
 21:00   14.84%   0.14826   0.14844
+  …
 24:00   14.83%   0.14827   0.14842
 ```
 
@@ -140,12 +145,12 @@ and from `python orderlog/positions.py --top 3`:
 xyz:CL, 2026-11-24: 2,166 positions at 00:00 UTC, mid 80.4915
 
 at 12:00:00 UTC, as of the file's last block before then (11:59:59.962): 2,247 open positions, 815,693.50 long against as much short; mid 80.3885; fills checked against their start positions: all agree
-side           size      entry     unrealized  realized today leverage  account
+side           size      entry     unrealized  realized today leverage  account   (leverage: as at 00:00)
 short    120,000.01    92.8074   1,490,269.29            0.00           0xebe126adabe1a8f08d3ce53b45e7cc994ca14070
 short     88,177.14    80.7194      29,177.70       68,394.02 5x cross  0x46921f6961bdb411b756c9712f6bdb58fbd9164f
 short     87,999.99    88.4143     706,273.27            0.00           0xc5682e404f3d68ea4b461f0a22dfe8d7155de86a
 
-0xebe126adabe1a8f08d3ce53b45e7cc994ca14070 through the day (every 1h, and at each of its first fills):
+0xebe126adabe1a8f08d3ce53b45e7cc994ca14070 through the day (every 1h, and at its first five fills):
   00:00:00  short 120,000.01 at 92.8074 (its POSITION record), unrealized 1,477,909.29
   01:00:00  short 120,000.01 at 92.8074, mid 80.472, unrealized 1,480,249.29, realized 0.00, 0 fills
   02:00:00  short 120,000.01 at 92.8074, mid 80.0645, unrealized 1,529,149.29, realized 0.00, 0 fills
@@ -177,7 +182,12 @@ The live feed needs a
 [Hyperliquid Edge Feed](https://alphaquick.io/edge) subscription (seven days
 free for first-time subscribers) and an
 [API key](https://docs.alphaquick.io/guides/api-keys).
+The key must be of the type **Hyperliquid Edge Feed** (in
+[AlphaQuick OS](https://alphaquick.io/os): Start → Settings → API Keys); a
+Data API key does not open the feed.
 Change the instrument and channel in the `URL` line, or set `AQ_FEED_URL`.
+The clients keep a book, so the channel is a depth one (`tob50`, `tob100`,
+`tob200`, `book`); they print nothing on the `trades` channel.
 The key is sent to that address with the connection, so both clients check it
 first: `wss://` (encrypted), or `ws://` only to this computer (`localhost`,
 `127.0.0.1`, `::1`) for a stand-in relay; anything else stops them before they
@@ -212,9 +222,12 @@ Order-log files come in a folder per kind of market in each day: `PERPS/`
 (`BTC_HLC_…`), `HIP3/` (`xyz_CL_HLC_…` for `xyz:CL`), `SPOT/` (`HYPE_USDC_HLC_…`,
 Hyperliquid's `@107`) and `HIP4/` (`<title>_id<outcome id>_HLC_…`), next to
 the day's wallet file `WALLETS_HLC_<day>.jsonl.lz4` (every account with a
-balance at 00:00; `alphaquick.wallets` reads it). The order-log scripts read
-what a file is from its META record, not from its name. Positions are in the
-perpetual files (`PERPS/`, `HIP3/`) published from 29 November 2026.
+balance in the exchange's last snapshot before 00:00 UTC, whose time is in
+the file's first line; `alphaquick.wallets` reads it). The order-log scripts read
+what a file is from its META record, not from its name. The 00:00 positions
+are in the perpetual files (`PERPS/`, `HIP3/`); a copy downloaded before
+29 November 2026 can lack them, and the scripts then say that a position or
+its PnL is not known.
 
 ## More
 

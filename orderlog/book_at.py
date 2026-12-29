@@ -6,11 +6,21 @@ For a HIP-4 outcome market it names the market by its title and lists the
 queue at the best prices, where both books rest together and the orders
 placed as sells are ahead of those placed as buys, each order as it was placed
 (see orderlog/hip4_book.py for more). The book is that of the file's last
-block at or before --at, and that block's time is printed with it: in a file
-that ends early (a preview cut, such as Order-Log Replay's 15-minute xyz:CL
-sample) it can be well before --at, and the script then says where the file
-ends. Without FILE it uses the free sample of PURR/USDC (spot), 24 November
-2026 (15 MB, downloaded once).
+block at or before --at, and that block's time is printed with it. A file
+holds the blocks in which something happened in its market, so in a quiet
+market that time can be well before --at. When the file has no block after
+--at at all, the script says so: in a whole-day file nothing happened after
+that block; a preview (such as Order-Log Replay's 15-minute xyz:CL sample) or
+a file cut short does not show whether anything did.
+
+The queue order is the order of the orders' open events. It is exact except
+among orders at one price placed within 400 ms of each other: there
+Hyperliquid's priority fees can put a later post-only order first, and the fee
+is not in the exchange's order or fill data. HIP-4 markets have no priority
+fees.
+
+Without FILE it uses the free sample of PURR/USDC (spot), 24 November 2026
+(15 MB, downloaded once).
 """
 
 import argparse
@@ -40,11 +50,16 @@ def main() -> None:
     if replay.meta is None:
         raise SystemExit(f"{path.name} is not an order-log file")
     day = datetime.strptime(str(replay.meta.day), "%Y%m%d").date()
-    moment = datetime.combine(day, time.fromisoformat(args.at), timezone.utc)
+    try:
+        moment = datetime.combine(day, time.fromisoformat(args.at), timezone.utc)
+    except ValueError:
+        raise SystemExit(f"--at {args.at}: not a UTC time of day such as 12:00 or 12:00:30") from None
     until = aq.datetime_to_ticks(moment)
     replay.run(until=until)  # carries on to the moment
     book = replay.book
-    # replay.at_end: the file has no block after the moment, so the book is the file's last.
+    # replay.at_end: the file has no block after the moment, so the book is the
+    # file's last: nothing happened in the market after it, or the file is a
+    # preview or was cut short.
     observed = replay.block.datetime
     ends_before = replay.at_end and replay.block.time < until
 
@@ -68,7 +83,7 @@ def main() -> None:
         # In a HIP-4 file both books share the queue at a price, the orders
         # placed as sells ahead of the orders placed as buys.
         queue = [o for o in book.queue(side, best) if o.size > 0]
-        print(f"\nqueue at the best {'bid' if side == ol.BID else 'ask'} {px(best)}: {len(queue)} orders, front first")
+        print(f"\nqueue at the best {'bid' if side == ol.BID else 'ask'} {px(best)}: {len(queue)} order{'' if len(queue) == 1 else 's'}, front first")
         for place, order in enumerate(queue[: args.queue], 1):
             placed = ""
             if book.outcome:
@@ -81,9 +96,13 @@ def main() -> None:
     for user_id, count in busiest:
         print(f"  {count:>5}  {replay.address(user_id)}")
     if ends_before:
-        print(f"\nThe file ends at {observed:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the book above is "
-              f"as of then, not {moment:%H:%M}, and the file does not show whether it changed after.")
+        print(f"\nThe file's last block is at {observed:%H:%M:%S.%f}"[:-3] + f" UTC, before {moment:%H:%M:%S}: the book "
+              "above is as of then. In a whole-day file nothing happened in this market after it; a preview or a "
+              "file cut short does not show whether anything did.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

@@ -5,8 +5,11 @@
 In a perpetual market's file (PERPS/, HIP3/) the account starts from its
 POSITION record, its position at 00:00 UTC, and the replay rolls the position,
 its entry price and the realized PnL through every fill with the exchange's
-rule. In a spot file a trade's start position is the account's token balance,
-so the script shows the balance before and after each fill instead.
+rule. In a spot file a trade's start position is the account's token balance
+before the fill, so the script shows that and, beside it, the balance plus or
+minus the fill's size. The balance after a fill is not in the file: after a
+buy it is a little lower than that sum, because a spot buy pays its fee in the
+token bought, and transfers change it between fills.
 
 Without --account it follows the account with the most fills (found by a
 first, quicker pass over the file). Without FILE it uses the free
@@ -66,6 +69,11 @@ def main() -> None:
             print(f"at 00:00 (POSITION record): {'long' if start.size > 0 else 'short'} {num(abs(start.size))} "
                   f"at {num(start.entry_price)}, leverage {start.leverage or '-'}"
                   f"{', isolated' if start.margin == ol.MARGIN_ISOLATED else ', cross' if start.margin == ol.MARGIN_CROSS else ''}")
+        elif not any(p.start_size for p in replay.positions.values()):
+            # No account has a 00:00 position: a file published before 29 November
+            # 2026 (or a market that opened that day). A position is then known
+            # from the account's first fill on, without its entry price.
+            print("at 00:00: not known (this file has no POSITION records)")
         else:
             print("at 00:00: no position")
 
@@ -73,7 +81,7 @@ def main() -> None:
     shown = fills_seen = 0
     bought = sold = 0
     print(f"\n{'time':<15} {'role':<5} {'side':<4} {'price':>10} {'size':>12} "
-          + (f"{'position':>12} {'entry':>10} {'realized':>12}" if perp else f"{'balance before':>15} {'after':>12}"))
+          + (f"{'position':>12} {'entry':>10} {'realized':>12}" if perp else f"{'balance before':>15} {'before +/- size':>16}"))
     for record in replay:  # carries on from 00:00
         kind = type(record)
         if kind is ol.User and record.address == account:
@@ -97,10 +105,14 @@ def main() -> None:
                 p = replay.position(user_id)  # already rolled through this fill
                 print(head + f"{num(p.size):>12} {num(p.entry_price):>10} {num(p.realized):>12}")
             else:
+                # The token balance before the fill, as the exchange logged it; the
+                # sum beside it is not the balance after (a buy's fee comes off it).
                 before = record.maker_position if maker else record.taker_position
                 after = before + (record.size if buys else -record.size)
-                print(head + f"{num(before):>15} {num(after):>12}")
+                print(head + f"{num(before):>15} {num(after):>16}")
 
+    if user_id is None:
+        raise SystemExit(f"\n{account} is not in {path.name}: it has no order, no trade and no 00:00 position there")
     print(f"\norder events: {sum(statuses.values()):,}  "
           + ", ".join(f"{name} {n:,}" for name, n in statuses.most_common(5)))
     print(f"fills: {fills_seen:,}, bought {num(bought)}, sold {num(sold)}")
@@ -114,4 +126,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

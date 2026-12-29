@@ -18,11 +18,14 @@ function feedUrl(text) {
 }
 
 // Pick the instrument and channel here; AQ_FEED_URL overrides the whole address,
-// and the key is sent only to that address.
+// and the key is sent only to that address. This client keeps a book, so the
+// channel is a depth one (tob50, tob100, tob200, book); it prints nothing on
+// the trades channel.
 const URL = feedUrl(process.env.AQ_FEED_URL ?? 'wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100');
 
 if (!process.env.AQ_API_KEY) {
-  console.error('Set AQ_API_KEY to your API key (Settings -> API Keys on alphaquick.io).');
+  console.error('Set AQ_API_KEY to an API key of the type Hyperliquid Edge Feed (AlphaQuick OS at alphaquick.io/os: '
+    + 'Start -> Settings -> API Keys). A Data API key does not open the feed.');
   process.exit(1);
 }
 const GIVE_UP_AFTER_MS = 5 * 60_000; // a 401 or 403 lasting this long is final
@@ -106,7 +109,7 @@ function connect() {
   ws.on('close', () => {
     clearTimeout(watchdog);
     if (refusedSince && Date.now() - refusedSince > GIVE_UP_AFTER_MS) {
-      console.error('feed: refused for 5 minutes; check the key and the subscription');
+      console.error('feed: refused for 5 minutes; check the key (its type must be Hyperliquid Edge Feed) and the subscription');
       return;
     }
     // Exponential backoff with full jitter: up to 1 s, 2 s, 4 s … 30 s.

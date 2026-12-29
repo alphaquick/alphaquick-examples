@@ -5,15 +5,32 @@
 
 The order log gives every fill of the account and its position at 00:00; the
 day's wallet file (WALLETS_HLC_<day>.jsonl.lz4) gives its own fee rates and
-whether it was referred. With both, the day is worked out as Hyperliquid
-booked it: each fill's fee is its notional times the account's taker or maker
-rate (4% less for a referred account; times the market's multiplier on a
-HIP-3 market), and the PnL after fees is marked at each of the account's fills
-and at the last trade of the file: the drawdown and the day by hour are
-measured there, not at every price between two fills. Funding
-and builder fees are not in the files and are left out. Order-Log Replay
-(alphaquick.io/orderlog) shows the same figures in its Wallet statistics
-window.
+whether it was referred. The files hold no fee: each fill's fee is worked out
+by Hyperliquid's rule, its notional times the account's taker or maker rate,
+4% less for a referred account, times the market's multiplier on a HIP-3
+market. That is the rule, not the exchange's own figure for the fill, and two
+parts of it are not in the files:
+
+  * whether a referred account's discount is used up (it then pays the full
+    rate): compare with --no-referral;
+  * a HIP-3 market's multiplier: 0.2 is taken (growth mode, as xyz:CL was on
+    24 November 2026) unless --hip3-multiplier gives another, 2 for a market
+    out of growth mode with a deployer fee scale of 1.
+
+The docs show how the rule compared with the fees Hyperliquid reported:
+https://docs.alphaquick.io/data/hyperliquid-order-log#trading-fees
+
+The PnL after fees is marked at each of the account's fills and at the last
+trade of the file: the drawdown and the day by hour are measured there, not at
+every price between two fills. The 00:00 position is marked at the book's mid
+at 00:00, so the day's PnL can differ a little from orderlog/positions.py,
+which marks the end at the mid as well. Funding and builder fees are not in
+the files and are left out. Order-Log Replay (alphaquick.io/orderlog) shows
+the same figures in its Wallet statistics window.
+
+The wallet file is the exchange's snapshot of all accounts before 00:00 UTC
+(its time is printed). The balance printed from it is the account's cash per
+perpetual dex after the cost of its open positions, not its account value.
 
 Without FILE it uses the free sample of xyz:CL (a HIP-3 oil contract, in
 growth mode: fee multiplier 0.2), 24 November 2026 (470 MB, downloaded once),
@@ -38,6 +55,11 @@ FIELDS = ["time", "side", "size", "price", "as", "position_before", "position_af
 
 def usd(value) -> str:
     return "-" if value is None else f"{value:+,.2f}"
+
+
+def qty(value: float) -> str:
+    """A size with the digits it has: 1,250,000 or 0.0312."""
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
 
 
 def held(seconds: float) -> str:
@@ -66,7 +88,8 @@ def main() -> None:
     parser.add_argument("--wallets", help="the day's WALLETS_HLC_<day>.jsonl.lz4 (default: the free one of 24 Nov 2026)")
     parser.add_argument("--account", help="the address to follow (default: the account with the most fills)")
     parser.add_argument("--hip3-multiplier", type=float,
-                        help="a HIP-3 market's fee multiplier: 0.2 in growth mode, 2 otherwise (default 0.2 for a HIP-3 file)")
+                        help="a HIP-3 market's fee multiplier: 0.2 in growth mode, 2 out of it with a deployer fee scale "
+                             "of 1 (default 0.2 for a HIP-3 file: taken, the files do not carry it)")
     parser.add_argument("--no-referral", action="store_true", help="count the full rate for a referred account")
     parser.add_argument("--csv", help="write every fill, with its fee and the PnL after it, to this file")
     args = parser.parse_args()
@@ -81,6 +104,8 @@ def main() -> None:
         raise SystemExit(f"{path.name} is a spot or HIP-4 market: positions and their PnL are kept for perpetual files (PERPS/, HIP3/)")
     coin, day = replay.meta.coin, str(replay.meta.day)
     hip3 = ":" in coin
+    if args.hip3_multiplier is not None and not hip3:
+        raise SystemExit(f"--hip3-multiplier is for a HIP-3 market (xyz:CL); {coin} is on the main dex, which has no multiplier")
     header = wallets.meta(wallet_path)
     if str(header["date"]) != day:
         raise SystemExit(f"{wallet_path.name} is of {header['date']}, the order log of {day}: use the wallet file of the same day")
@@ -98,14 +123,26 @@ def main() -> None:
         "base rates (no rates of its own in the wallet file)" if wallet else "base rates (not in the wallet file)")
 
     start_mid = replay.book.mid()
+    # Without POSITION records (a file published before 29 November 2026, or a
+    # market that opened that day) no account's 00:00 position is known.
+    has_positions = any(p.start_size for p in replay.positions.values())
     user_id = next((u for u, a in replay.accounts.items() if a == address), None)
     # The 00:00 position as values: the replay goes on changing the account's
     # position object, so nothing is read from it after the replay.
     start = replay.position(user_id) if user_id is not None else None
     start_size = start.size if start else 0
     start_entry = start.entry_price if start and start.size and start.entry_known else None
-    start_unrealized = start.start_unrealized(start_mid) / S if start and start_mid else 0.0
     midnight = datetime.strptime(day, "%Y%m%d").replace(tzinfo=timezone.utc)
+
+    def pnl(p, mark):
+        """A position's PnL since 00:00 in USDC at a mark price: realized + unrealized now - unrealized
+        at 00:00 (at the 00:00 mid). None when it is not known."""
+        if p is None:  # no 00:00 position and no fill
+            return 0.0 if has_positions else None
+        if mark is None or (start_mid is None and p.start_size):
+            return None  # no trade to mark the end at, or no book at 00:00 to mark the start at
+        value = p.day_pnl(mark, start_mid or 0)  # None when the entry was not known at some time of the day
+        return None if value is None else value / S
 
     fills = []  # one dict per fill
     size, realized, fee_total = start_size, 0.0, 0.0
@@ -128,8 +165,7 @@ def main() -> None:
         fee_total += fee
         fill_realized = p.realized / S - realized
         realized = p.realized / S
-        unrealized = p.unrealized(record.price)
-        day_pnl = None if unrealized is None else realized + unrealized / S - start_unrealized
+        day_pnl = pnl(p, record.price)
         fills.append({
             "time": replay.datetime, "side": "buy" if p.size > size else "sell", "size": record.size / S,
             "price": record.price / S, "as": "system" if record.is_system_print else "maker" if maker else "taker",
@@ -143,38 +179,54 @@ def main() -> None:
     # An account in the file with no position and no fill (it only placed orders) ends flat.
     p = replay.position(user_id)
     end_size = p.size if p else 0
-    entry_known = p.entry_known if p else True
 
     print(f"{address} on {coin}, {midnight:%Y-%m-%d}")
     if wallet:
         tags = [t for t, on in (("sub-account", wallet.get("master")), ("vault", wallet.get("vault")),
                                 ("referred", wallet.get("referrer"))) if on]
-        print(f"  wallet file: {', '.join(tags) or 'a plain account'}; collateral at 00:00 {wallet.get('perp', {})}")
-    print(f"  fees: {source}, {model.rate(False) * 1e4:.4g} bps taker / {model.rate(True) * 1e4:.4g} bps maker"
-          + (f" (referral -4%)" if model.referral else "") + (f" (HIP-3 x{model.multiplier:g})" if multiplier else ""))
-    if not start_size:
-        print("  at 00:00: flat")
-    elif start_entry is None:
-        print(f"  at 00:00: {start_size / S:+,} (entry price not in this file)")
-    else:
+        taken = str(header.get("snapshot_time", ""))[:16].replace("T", " ")
+        print(f"  wallet file{f' (snapshot of {taken} UTC)' if taken else ''}: {', '.join(tags) or 'a plain account'}; "
+              f"cash per perpetual dex after the cost of open positions {wallet.get('perp', {})}")
+    how = [source]
+    if model.referral:
+        how.append("4% less as a referred account (--no-referral: the full rate)")
+    if hip3:
+        how.append(f"times the market's multiplier {model.multiplier:g}"
+                   + (" (growth mode taken; --hip3-multiplier gives another)" if args.hip3_multiplier is None else ""))
+    print(f"  fees by the rule, {model.rate(False) * 1e4:.4g} bps taker / {model.rate(True) * 1e4:.4g} bps maker: "
+          + ", ".join(how))
+    if start_size and start_entry is not None:
         print(f"  at 00:00: {start_size / S:+,} at {start_entry / S:g}")
+    elif start_size:
+        print(f"  at 00:00: {start_size / S:+,} (entry price not in this file)")
+    elif has_positions:
+        print("  at 00:00: flat")
+    else:
+        print("  at 00:00: not known (this file has no POSITION records)")
 
     # The day in money: marked at the last trade of the file.
     mark = last_price
-    day_gross = None
-    if entry_known and mark is not None:
-        day_gross = realized + (p.unrealized(mark) / S if p else 0.0) - start_unrealized
+    day_gross = pnl(p, mark)
     maker_fills = sum(f["as"] == "maker" for f in fills)
     volume = sum(f["size"] for f in fills)
     notional = sum(f["size"] * f["price"] for f in fills)
     print(f"\n  fills {len(fills):,} ({maker_fills:,} maker, {maker_fills / max(len(fills), 1):.0%}), "
-          f"volume {volume:,.4g} ({notional:,.0f} USDC)")
+          f"volume {qty(volume)} ({notional:,.0f} USDC)")
     print(f"  realized (closed PnL) {usd(realized)}, fees {usd(-fee_total)}")
     print(f"  day PnL before fees {usd(day_gross)}, after fees {usd(None if day_gross is None else day_gross - fee_total)}"
           f" (the end position {end_size / S:+,} marked at the last trade, {mark / S if mark else '-'})")
+    if day_gross is None:
+        if mark is None and has_positions:
+            why = "the file has no trade to mark the position at"
+        elif start_mid is None and start_size:
+            why = "the book had no mid at 00:00 to mark the 00:00 position at"
+        else:
+            why = "the account's 00:00 position or its entry price is not in this file"
+        print(f"  (no day PnL: {why})")
 
     if end < midnight + timedelta(hours=23, minutes=59):
-        print(f"  the file ends at {end:%H:%M:%S} UTC: every figure is up to then")
+        print(f"  the file's last record is at {end:%H:%M:%S} UTC: every figure is up to then (in a whole-day file "
+              "nothing happened in the market after it; a preview covers only the day up to there)")
 
     # Drawdown of the PnL after fees, measured at the account's own fills and at
     # the last trade: a move of the price between two fills is not seen.
@@ -250,4 +302,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except aq.FormatError as error:  # another kind of file, or a damaged one
+        raise SystemExit(f"error: {error}") from None

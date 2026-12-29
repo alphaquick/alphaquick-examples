@@ -43,9 +43,11 @@ def feed_url(url: str) -> str:
 
 
 # Pick the instrument and channel here; AQ_FEED_URL overrides the whole address,
-# and the key is sent only to that address.
+# and the key is sent only to that address. This client keeps a book, so the
+# channel is a depth one (tob50, tob100, tob200, book); it prints nothing on
+# the trades channel.
 URL = feed_url(os.environ.get("AQ_FEED_URL", "wss://feed.alphaquick.io/ws?symbol=BTC&channel=tob100"))
-KEY = os.environ.get("AQ_API_KEY") or exit("Set AQ_API_KEY to your API key (Settings -> API Keys on alphaquick.io).")
+KEY = os.environ.get("AQ_API_KEY") or exit("Set AQ_API_KEY to an API key of the type Hyperliquid Edge Feed (AlphaQuick OS at alphaquick.io/os: Start -> Settings -> API Keys). A Data API key does not open the feed.")
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 GIVE_UP_AFTER = 300  # seconds: a 401 or 403 lasting this long is final
 STREAM_FAILED_WAIT = 30  # seconds to wait, at the least, after the relay says it cannot serve the stream
@@ -98,7 +100,8 @@ async def main():
             if status in (401, 403):
                 refused_since = refused_since or time.monotonic()
                 if time.monotonic() - refused_since > GIVE_UP_AFTER:
-                    raise SystemExit("feed: refused for 5 minutes; check the key and the subscription")
+                    raise SystemExit("feed: refused for 5 minutes; check the key (its type must be Hyperliquid Edge "
+                                     "Feed) and the subscription")
         except (OSError, asyncio.TimeoutError, WebSocketException, ValueError) as error:
             # Network errors, a broken handshake, a closed connection, a bad frame: reconnect.
             print(f"feed: connection lost ({error or type(error).__name__})")
